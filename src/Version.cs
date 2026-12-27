@@ -9,7 +9,7 @@ namespace LightDelay
 {
     static class App
     {
-        public const string Version = "1.3.0";
+        public const string Version = "1.2.1";
         /// <summary>What OBS sends when the real key is saved in LightDelay. Not a secret: only this PC can connect.</summary>
         public const string LocalKey = "lightdelay-local-key";
         public const string Repo = "https://github.com/kl0xzewiakk/LightDelay";

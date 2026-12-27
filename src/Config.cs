@@ -101,7 +101,7 @@ namespace LightDelay
             c.CloseToTray = Json.Bool(d, "closeToTray", false);
             c.Hotkeys = Json.Bool(d, "hotkeys", false);
             c.AutoUpdate = Json.Bool(d, "autoUpdate", true);
-            // 1.3.0 replaced the large badge and popup with one small pill. Looks saved before that start over once.
+            // 1.2.1 replaced the large badge and popup with one small pill. Looks saved before that start over once.
             bool pill = Json.Int(d, "overlayDesign", 0) >= 2;
             c.OverlayTheme = pill ? OneOf(Json.Str(d, "overlayTheme", "clean"), Themes) : "clean";
             c.OverlayPosition = OneOf(Json.Str(d, "overlayPosition", "top-right"), Positions);
