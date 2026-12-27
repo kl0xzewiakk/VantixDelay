@@ -3,14 +3,14 @@
 'use strict';
 const net = require('net'), http = require('http'), fs = require('fs'), path = require('path'), assert = require('assert');
 const { spawn } = require('child_process');
-const fakes = require('./fakes'), platform = fakes.platform, obs = x => fakes.obs({ port: RTMP, ...x });
+const fakes = require('./fakes'), platform = fakes.platform, obs = x => fakes.obs({ port: RTMP, vod: true, ...x });
 const exe = path.join(process.env.VANTIXDELAY_DIST || path.join(__dirname, '..', 'dist'), 'vdelay.exe');
 const GROUPS = 4, group = +process.argv[2] || 0;
 const RTMP = 19350 + group, HTTP = 17788 + group, PA = 19400 + group * 10, PB = PA + 1, sleep = ms => new Promise(r => setTimeout(r, ms));
 const work = path.join(__dirname, '..', '.test-work'); fs.mkdirSync(work, { recursive: true });
 const home = group ? fs.mkdtempSync(path.join(work, 'test-')) : '';
 if (group) fakes.profile(home, RTMP, HTTP);
-const env = { ...process.env, VANTIXDELAY_HOME: home };
+const env = { ...process.env, VANTIXDELAY_HOME: home, VANTIXDELAY_OBS: path.join(home, 'obs') };
 // Asynchronous on purpose: blocking here would freeze the fake OBS and punch holes in its stream.
 const cli = (args, input) => new Promise(r => { const c = spawn(exe, args, { env }); let out = '', err = ''; c.stdout.on('data', d => out += d); c.stderr.on('data', d => err += d); c.on('close', code => r({ code, out: out.trim(), err: err.trim() })); c.stdin.end(input || ''); });
 const status = async () => JSON.parse((await cli(['status', '--json'])).out);
@@ -42,6 +42,13 @@ test(0, 'CLI edits config while the app is closed', async () => {
   for (const a of [['buffer', '5'], ['dest', 'remove', 'tiktok'], ['dest', 'remove', 'kick'], ['dest', 'edit', 'twitch', '--url', 'rtmp://127.0.0.1:' + PA + '/app']]) { const r = await cli(a.map(String)); assert.equal(r.code, 0, r.err); }
   assert.equal((await cli(['dest', 'add', 'youtube', '--url', 'rtmp://127.0.0.1:' + PB + '/live2', '--key-stdin', '--delayed', 'no'], 'secret-yt\n')).code, 0);
   assert(!fs.readFileSync(path.join(home, 'config.json'), 'utf8').includes('secret-yt'), 'stream key stored in clear text');
+});
+test(1, 'the VOD track option is unlocked in OBS without touching the rest', async () => {
+  const d = path.join(home, 'obs'), f = path.join(d, 'user.ini'); assert.equal((await cli(['obs-vod'])).code, 1); fs.mkdirSync(d);
+  const run = async (before, after) => { fs.writeFileSync(f, before); const r = await cli(['obs-vod']); assert.equal(r.code, 0, r.err); assert.equal(fs.readFileSync(f, 'utf8'), after); };
+  await run('\ufeff[General]\r\nName=Zażółć\r\n\r\n[Basic]\r\nA=1\r\n', '\ufeff[General]\r\nEnableCustomServerVodTrack=true\r\nName=Zażółć\r\n\r\n[Basic]\r\nA=1\r\n');
+  assert.equal(fs.readFileSync(f + '.vantixdelay-backup', 'utf8'), '\ufeff[General]\r\nName=Zażółć\r\n\r\n[Basic]\r\nA=1\r\n');
+  await run('[General]\nEnableCustomServerVodTrack=false\n', '[General]\nEnableCustomServerVodTrack=true\n'); await run('[Basic]\nA=1\n', '[General]\nEnableCustomServerVodTrack=true\n\n[Basic]\nA=1\n');
 });
 test(1, 'bad input is refused', async () => {
   assert.equal((await cli(['set', '601'])).code, 1); assert.equal((await cli(['set', '-5'])).code, 1); assert.equal((await cli(['set', 'abc'])).code, 1); assert.equal((await cli(['nope'])).code, 2); assert.equal((await cli(['dest', 'edit', 'twitch', '--url', 'http://x/y'])).code, 1);
@@ -85,7 +92,7 @@ test(2, 'changing destinations while live', async () => {
   await cli(['dest', 'enable', 'youtube']); await sleep(1500); assert(B.frames.length > n); assert.equal(B.connects, 2);
 });
 test(3, 'reconnects after the platform drops, at the same delay', async () => {
-  await sleep(1500); await cli(['set', '3']); await sleep(1800); for (const s of A.socks) s.destroy(); A.frames = []; await sleep(4500); assert.equal(A.connects, 2); near(lag(o, A), 3, 0.15, 'lag'); assert(A.frames[0].key); continuous(A, 'A');
+  await sleep(1500); await cli(['set', '3']); await sleep(1800); for (const s of A.socks) s.destroy(); A.frames = []; await sleep(4500); assert.equal(A.connects, 2); assert.equal(A.vodHeaders, 2, 'VOD track after a reconnect'); assert.equal((await status()).vodTrack, true); near(lag(o, A), 3, 0.15, 'lag'); assert(A.frames[0].key); continuous(A, 'A');
 });
 test(3, 'a rejected key is reported, others keep going', async () => {
   B.reject = true; for (const s of B.socks) s.destroy(); await sleep(2500); const y = (await status()).destinations.find(d => d.id === 'youtube'); assert.equal(y.state, 'error'); assert.match(y.error, /bad key/); assert(!JSON.stringify((await status())).includes('secret-yt')); B.reject = false; await cli(['dest', 'disable', 'youtube']);

@@ -1072,8 +1072,24 @@ namespace VantixDelay
             Section(p, T("4. Set a keyframe interval of 2 seconds", "4. Réglez l'intervalle d'images clés à 2 secondes"), y);
             y = p.Para(T("In OBS under Settings > Output. VantixDelay switches on keyframes, so this is the longest you wait for a change.", "Dans OBS, Paramètres > Sortie. VantixDelay bascule sur les images clés : c'est donc l'attente maximale."), x, y + 16, pw, 13.5f, Theme.Mute) + 22;
             Section(p, T("5. Go live as usual", "5. Lancez le direct comme d'habitude"), y);
-            y = p.Para(T("Keep VantixDelay open while you stream. When you turn a delay on, viewers see the last seconds again. When you turn it off, they skip ahead to live.", "Laissez VantixDelay ouvert pendant le direct. À l'activation, les spectateurs revoient les dernières secondes. À la désactivation, ils reviennent au direct."), x, y + 16, pw, 13.5f, Theme.Mute);
+            y = p.Para(T("Keep VantixDelay open while you stream. When you turn a delay on, viewers see the last seconds again. When you turn it off, they skip ahead to live.", "Laissez VantixDelay ouvert pendant le direct. À l'activation, les spectateurs revoient les dernières secondes. À la désactivation, ils reviennent au direct."), x, y + 16, pw, 13.5f, Theme.Mute) + 22;
+            Section(p, T("Optional: music live, but not in the Twitch VOD", "Facultatif : musique en direct, mais pas dans la VOD Twitch"), y);
+            y = p.Para(T("Twitch mutes copyrighted music in VODs. OBS can send Twitch a second sound track without the music, only for the VOD. Viewers still hear everything live.", "Twitch coupe la musique protégée dans les VOD. OBS peut envoyer à Twitch une seconde piste sans musique, uniquement pour la VOD. Les spectateurs entendent toujours tout en direct."), x, y + 16, pw, 13.5f, Theme.Mute) + 10;
+            bool unlocked = ObsVod.Enabled;
+            if (snap.VodTrack) { p.Text(T("Working: OBS is sending the VOD track.", "Actif : OBS envoie la piste VOD."), x, y + 14, 13.5f, W.Semi, Theme.Green); y += 36; }
+            else if (unlocked) { p.Text(T("Unlocked in OBS. Now follow the steps below.", "Débloqué dans OBS. Suivez les étapes ci-dessous."), x, y + 14, 13.5f, W.Semi, Theme.Accent); y += 36; }
+            else y = Choices(p, "vod", new[] { "" }, new[] { T("Unlock it in OBS (close OBS first)", "Débloquer dans OBS (fermez OBS d'abord)") }, null, x, y, delegate { UnlockVod(); }) + 10;
+            y = p.Para(T("In OBS open Settings > Output, set Output Mode to Advanced, and on the Streaming tab tick Twitch VOD Track and choose 2.", "Dans OBS, ouvrez Paramètres > Sortie, mode Avancé, onglet Streaming, cochez Piste VOD Twitch et choisissez 2."), x, y, pw, 13.5f, Theme.Mute) + 6;
+            y = p.Para(T("Then open Advanced Audio Properties in the Audio Mixer. Untick track 2 for your music only. Everything else keeps tracks 1 and 2.", "Ouvrez ensuite les Propriétés audio avancées. Décochez la piste 2 uniquement pour la musique. Tout le reste garde les pistes 1 et 2."), x, y, pw, 13.5f, Theme.Mute);
             contentBottom = y + scroll;
+        }
+
+        void UnlockVod()
+        {
+            try { ObsVod.Enable(); Toast(T("Unlocked. Start OBS and follow the steps.", "Débloqué. Lancez OBS et suivez les étapes.")); }
+            catch (ArgumentException e) { Toast(ObsVod.Found ? T(e.Message, "Fermez OBS, puis réessayez.") : T(e.Message, "Paramètres d'OBS introuvables. Lancez OBS une fois.")); }
+            catch (IOException e) { Toast(e.Message); }
+            catch (UnauthorizedAccessException e) { Toast(e.Message); }
         }
 
         void HelpPage(Painter p, float w)

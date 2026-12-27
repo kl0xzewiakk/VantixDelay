@@ -9,10 +9,11 @@ const base = +process.argv[2] || 0, rough = +process.argv[3] || 60; // ports to 
 async function run(id, jitter, bframes, steps) {
   const RTMP = 19500 + base + id, HTTP = 17900 + base + id, PORT = 19600 + base + id, home = fs.mkdtempSync(path.join(work, 'stab-'));
   fakes.profile(home, RTMP, HTTP);
-  const cfg = path.join(home, 'config.json'), c = JSON.parse(fs.readFileSync(cfg)); c.destinations[0].url = `rtmp://127.0.0.1:${PORT}/app`; fs.writeFileSync(cfg, JSON.stringify(c));
-  const p = fakes.platform(PORT), d = spawn(exe, ['run'], { env: { ...process.env, VANTIXDELAY_HOME: home } });
+  const cfg = path.join(home, 'config.json'), c = JSON.parse(fs.readFileSync(cfg)); c.destinations[0].url = `rtmp://127.0.0.1:${PORT}/app`; Object.assign(c.destinations[2], { url: `rtmp://127.0.0.1:${PORT + 100}/app`, enabled: true }); fs.writeFileSync(cfg, JSON.stringify(c));
+  const p = fakes.platform(PORT), other = fakes.platform(PORT + 100), d = spawn(exe, ['run'], { env: { ...process.env, VANTIXDELAY_HOME: home } });
   await new Promise((r, j) => { d.stdout.on('data', x => /ready/.test(x) && r()); d.on('exit', j); });
-  const o = await fakes.obs({ port: RTMP, fps: 60, gop: 120, kbps: 6000, jitter, bframes, aac: true });
+
+  const o = await fakes.obs({ port: RTMP, fps: 60, gop: 120, kbps: 6000, jitter, bframes, aac: true, vod: true });
   await sleep(11000); const cuts = [];
   for (const s of steps) { cuts.push(s); await fetch(`http://127.0.0.1:${HTTP}/api/delay`, { method: 'POST', body: JSON.stringify({ seconds: s }) }); await sleep(5200 + Math.random() * 1500); }
   o.stop(); d.kill(); await sleep(300); fs.rmSync(home, { recursive: true, force: true });
@@ -33,11 +34,14 @@ async function run(id, jitter, bframes, steps) {
   for (const x of a) { while (j < v.length - 1 && v[j + 1].at <= x.at && v[j + 1].ts <= x.ts) j++; if (v[j].ts <= x.ts && x.ts - v[j].ts < 40 && Math.abs(x.n * 1024 / 48 - v[j].n * 1000 / 60) < 60) r.avOff = Math.max(r.avOff, Math.abs(off(x, x.n * 1024 / 48) - off(v[j], v[j].n * 1000 / 60))); }
   // Most data in any 500 ms, against the average.
   let k = 0, sum = 0, max = 0, all = 0; for (const f of v) { sum += f.len; all += f.len; while (v[k].at < f.at - 500) sum -= v[k++].len; max = Math.max(max, sum); }
+  // The VOD track must follow the sound viewers hear, packet by packet, and go to Twitch only.
+  const heard = new Map(p.audio.map(x => [x.n + ':' + x.ts, 1])), t0 = a[0].ts, vt = p.vod.filter(x => x.ts > t0); r.vodOff = vt.filter(x => !heard.has(x.n + ':' + x.ts)).length + Math.abs(vt.length - a.filter(x => x.ts > t0).length); r.vod = vt.length; r.vodHeaders = p.vodHeaders; r.vodElsewhere = other.vod.length + other.vodHeaders + (other.audio.length ? 0 : 1);
   r.burst = +(max / (all / (v[v.length - 1].at - v[0].at) * 500)).toFixed(2); r.avOff = Math.round(r.avOff); r.stall = o.stall;
   return r;
 }
+const p1 = x => x.vodHeaders !== 1;
 Promise.all([run(0, 0, false, [3, 0, 4, 0, 5]), run(1, 0, true, [4, 6, 2, 0, 4]), run(2, rough, true, [3, 0, 4, 0, 5]), run(3, rough, false, [4, 6, 2, 0, 4])]).then(r => {
   console.table(r);
-  const bad = r.filter(x => x.connects !== 1 || x.cuts !== 5 || x.videoSame || x.shownSame || x.audioSame || x.broken || x.videoGap > 70 || x.shownGap > 70 || x.audioGap > 45 || x.avOff > 40);
+  const bad = r.filter(x => x.connects !== 1 || x.cuts !== 5 || x.videoSame || x.shownSame || x.audioSame || x.broken || x.vodOff > 2 || x.vod < 500 || x.vodElsewhere || p1(x) || x.videoGap > 70 || x.shownGap > 70 || x.audioGap > 45 || x.avOff > 40);
   console.log(bad.length ? 'FAIL' : 'all passed'); process.exit(bad.length ? 1 : 0);
 });

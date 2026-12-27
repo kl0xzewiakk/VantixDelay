@@ -14,7 +14,7 @@ namespace VantixDelay
 
     struct Entry
     {
-        public byte Type;
+        public byte Type, Track; // Track: 0, or 1 for the Twitch VOD sound
         public bool Key;
         public long Ts, At;
         public Segment Seg;
@@ -53,7 +53,7 @@ namespace VantixDelay
         public Entry this[long i] { get { return ring[i & (ring.Length - 1)]; } }
         public int RamBytes { get { return ramSegments * SegSize; } }
 
-        public void Append(byte type, bool key, long ts, long at, byte[] src, int len, int cts)
+        public void Append(byte type, bool key, long ts, long at, byte[] src, int len, int cts, byte track)
         {
             if (Next - First == ring.Length)
             {
@@ -68,7 +68,7 @@ namespace VantixDelay
                 ramSegments++;
             }
             Buffer.BlockCopy(src, 0, head.Data, head.Used, len);
-            ring[Next & (ring.Length - 1)] = new Entry { Type = type, Key = key, Ts = ts, At = at, Seg = head, Off = head.Used, Len = len, Cts = cts };
+            ring[Next & (ring.Length - 1)] = new Entry { Type = type, Key = key, Ts = ts, At = at, Seg = head, Off = head.Used, Len = len, Cts = cts, Track = track };
             head.Used += len;
             head.Refs++;
             Next++;
@@ -144,7 +144,7 @@ namespace VantixDelay
             for (long k = Math.Min(i, Next - 1), end = Math.Max(First, i - 200); k >= end && n < 31; k--)
             {
                 Entry e = this[k];
-                if (e.Type != type) continue;
+                if (e.Type != type || e.Track != 0) continue;
                 if (n++ == 0) newest = e.Ts;
                 oldest = e.Ts;
             }

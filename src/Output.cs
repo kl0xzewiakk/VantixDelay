@@ -33,6 +33,7 @@ namespace VantixDelay
 
         public readonly string Id;
         readonly string url, key, platform;
+        readonly bool vod; // only Twitch knows what to do with the VOD sound track
 
         // Guarded by engine.Gate
         public long Applied, Target;
@@ -47,6 +48,7 @@ namespace VantixDelay
             Id = d.Id; url = d.Url; platform = d.Platform;
             key = d.Key.Length > 0 ? d.Key : s.Key;
             Applied = Target = target;
+            vod = platform == "twitch" || url.IndexOf(".twitch.tv", StringComparison.OrdinalIgnoreCase) > 0;
         }
 
         public bool Matches(Destination d) { return d.Url == url && (d.Key.Length > 0 ? d.Key : session.Key) == key; }
@@ -292,9 +294,12 @@ namespace VantixDelay
         {
             var o = new ByteBuf(65536);
             int sid = (int)streamId;
-            long cursor = -1, baseTs = 0, lastVideo = -1, lastShown = -1, lastSound = -1;
-            long slip = 0, soundShift = 0, joinedAt = 0; // milliseconds added at the last join, easing back to 0
-            bool dropVideo = false, joinSound = false;
+            long cursor = -1, baseTs = 0, lastVideo = -1, lastShown = -1;
+            // Sound is kept per track: 0 is what viewers hear, 1 is the Twitch VOD.
+            long[] lastSound = { -1, -1 }, soundShift = { 0, 0 };
+            bool[] joinSound = { false, false };
+            long slip = 0, joinedAt = 0; // milliseconds added at the last join, easing back to 0
+            bool dropVideo = false;
             double soundStep = 0;
             while (true)
             {
@@ -317,6 +322,7 @@ namespace VantixDelay
                             Header(o, 4, 18, sid, session.Meta);
                             Header(o, 6, 9, sid, session.VideoHeader);
                             Header(o, 4, 8, sid, session.AudioHeader);
+                            if (vod) Header(o, 4, 8, sid, session.VodHeader);
                         }
                         else
                         {
@@ -373,27 +379,21 @@ namespace VantixDelay
                                     long late = lastVideo < 0 ? 0 : (long)Math.Ceiling(Math.Max(0, Math.Max(lastVideo + step - at, lastShown + step - at - k.Cts)));
                                     if (late < step / 2) late = 0;
                                     soundStep = buf.Spacing(8, switchIndex, 21.333);
-                                    joinSound = lastSound >= 0;
+                                    for (int n = 0; n < 2; n++) { joinSound[n] = lastSound[n] >= 0; soundShift[n] = 0; }
                                     slip = late;
                                     joinedAt = at;
-                                    soundShift = 0;
                                     // Sound packets never line up with a frame. Fill the space with the sound from just before the new keyframe.
-                                    long from = switchIndex, first = Math.Max(buf.First, switchIndex - 400);
-                                    for (long i = switchIndex - 1; joinSound && i >= first; i--)
-                                    {
-                                        if (buf[i].Type != 8) continue;
-                                        if (buf[i].Ts + Target - baseTs + late < lastSound + soundStep / 2) break;
-                                        from = i;
-                                    }
-                                    for (long i = from; i < switchIndex; i++)
+                                    for (long i = Math.Max(buf.First, switchIndex - 400); i < switchIndex; i++)
                                     {
                                         Entry a = buf[i];
-                                        if (a.Type != 8) continue;
+                                        int n = a.Track;
+                                        if (a.Type != 8 || n > 0 && !vod || lastSound[n] < 0) continue;
                                         long t = a.Ts + Target - baseTs + late;
-                                        if (joinSound && Math.Abs(lastSound + soundStep - t) <= soundStep * 1.5) soundShift = (long)Math.Round(lastSound + soundStep - t);
-                                        joinSound = false;
-                                        lastSound = Math.Max(lastSound, t + soundShift);
-                                        RtmpConn.Frame(o, 4, 8, lastSound, sid, buf.Payload(a, cache), a.Off, a.Len, RtmpConn.OutChunk);
+                                        if (t < lastSound[n] + soundStep / 2) continue;
+                                        if (joinSound[n] && Math.Abs(lastSound[n] + soundStep - t) <= soundStep * 1.5) soundShift[n] = (long)Math.Round(lastSound[n] + soundStep - t);
+                                        joinSound[n] = false;
+                                        lastSound[n] = Math.Max(lastSound[n], t + soundShift[n]);
+                                        RtmpConn.Frame(o, 4, 8, lastSound[n], sid, buf.Payload(a, cache), a.Off, a.Len, RtmpConn.OutChunk);
                                     }
                                     cursor = switchIndex; Applied = Target; switchIndex = -1;
                                     switched = true; join = dropVideo = false;
@@ -413,15 +413,17 @@ namespace VantixDelay
                             }
                             else if (e.Type == 8)
                             {
-                                if (joinSound)
+                                int n = e.Track;
+                                if (n > 0 && !vod) continue;
+                                if (joinSound[n])
                                 {
-                                    double off = lastSound + soundStep - ts;
+                                    double off = lastSound[n] + soundStep - ts;
                                     if (off > soundStep / 2) continue; // this moment was already heard
-                                    joinSound = false;
-                                    if (Math.Abs(off) <= soundStep * 1.5) soundShift = (long)Math.Round(off);
+                                    joinSound[n] = false;
+                                    if (Math.Abs(off) <= soundStep * 1.5) soundShift[n] = (long)Math.Round(off);
                                 }
-                                ts = Math.Max(lastSound, ts + Ease(soundShift, plain - joinedAt));
-                                lastSound = ts;
+                                ts = Math.Max(lastSound[n], ts + Ease(soundShift[n], plain - joinedAt));
+                                lastSound[n] = ts;
                             }
                             RtmpConn.Frame(o, e.Type == 9 ? 6 : 4, e.Type, ts, sid, buf.Payload(e, cache), e.Off, e.Len, RtmpConn.OutChunk);
                         }

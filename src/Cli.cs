@@ -116,6 +116,7 @@ Settings
   buffer <seconds>         Delay available right away in instant mode (5-600)
   preview live|adding|delayed|off
                            Show a sample on the overlay in OBS while no stream runs
+  obs-vod                  Unlock the Twitch VOD Track option in OBS for VantixDelay
   config                   Show settings
   config <name> <value>    Change one, for example: config rtmpPort 1936
 
@@ -194,6 +195,11 @@ Exit codes: 0 ok, 1 invalid request, 2 bad usage, 3 not running
                     var pv = new Dictionary<string, object>(); pv["state"] = Arg(a, 1, "preview (live, adding, delayed or off)").ToLowerInvariant();
                     Call("POST", "/api/preview", Json.Write(pv));
                     if (!json) Out.WriteLine("Overlay preview: " + pv["state"]);
+                    return 0;
+                case "obs-vod":
+                    Max(a, 1);
+                    try { ObsVod.Enable(); } catch (ArgumentException e) { throw new CliError(1, e.Message); }
+                    if (!json) Out.WriteLine("The Twitch VOD Track option is unlocked in OBS.");
                     return 0;
                 case "config": return ConfigCmd(a);
                 case "dest": case "destination": return Dest(a);

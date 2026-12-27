@@ -20,7 +20,7 @@ namespace VantixDelay
         public string Key;
         public long StartedAt, EndedAt;
         public MediaBuffer Buf;
-        public byte[] Meta, VideoHeader, AudioHeader;
+        public byte[] Meta, VideoHeader, AudioHeader, VodHeader; // VodHeader: the sound track Twitch uses for the VOD
         public bool Ended, Enhanced, SawVideo;
         public readonly List<Output> Outputs = new List<Output>();
     }
@@ -35,7 +35,7 @@ namespace VantixDelay
     sealed class Snapshot
     {
         public string State, Mode, Error, Preview;
-        public bool Streaming;
+        public bool Streaming, VodTrack;
         public int Target, Current, Remaining, LastDelay, BufferSeconds, Buffered, StreamLag;
         public long Uptime, BytesIn, BytesOut;
         public List<DestStatus> Destinations = new List<DestStatus>();
@@ -44,7 +44,7 @@ namespace VantixDelay
         {
             var d = new Dictionary<string, object>();
             d["app"] = "VantixDelay"; d["version"] = App.Version;
-            d["state"] = State; d["mode"] = Mode; d["error"] = Error; d["streaming"] = Streaming;
+            d["state"] = State; d["mode"] = Mode; d["error"] = Error; d["streaming"] = Streaming; d["vodTrack"] = VodTrack;
             d["target"] = Target; d["current"] = Current; d["remaining"] = Remaining; d["lastDelay"] = LastDelay; d["streamLag"] = StreamLag;
             d["bufferSeconds"] = BufferSeconds; d["buffered"] = Buffered;
             d["uptime"] = Uptime; d["bytesIn"] = BytesIn; d["bytesOut"] = BytesOut;
@@ -242,6 +242,7 @@ namespace VantixDelay
             if (len == 0 || (m.Type != 8 && m.Type != 9 && m.Type != 18)) return;
             bool key = false, header = false;
             int cts = 0;
+            byte track = 0;
             if (m.Type == 9)
             {
                 bool ex = (d[0] & 0x80) != 0; // Enhanced RTMP: HEVC, AV1, VP9
@@ -254,7 +255,16 @@ namespace VantixDelay
                 s.SawVideo = true;
             }
             else if (m.Type == 8)
-                header = (d[0] >> 4 == 10 && len > 1 && d[1] == 0) || (d[0] >> 4 == 9 && (d[0] & 15) == 0);
+            {
+                // Enhanced RTMP, one packet of an additional track: 0x95, kind, codec (4 bytes), track number
+                if (d[0] == 0x95)
+                {
+                    if (len < 8 || d[1] >> 4 != 0 || d[6] != 1) return;
+                    track = 1;
+                    header = (d[1] & 15) == 0;
+                }
+                else header = (d[0] >> 4 == 10 && len > 1 && d[1] == 0) || (d[0] >> 4 == 9 && (d[0] & 15) == 0);
+            }
             else header = MetaData(d, len);
 
             lock (Gate)
@@ -265,13 +275,13 @@ namespace VantixDelay
                 {
                     byte[] copy = new byte[len];
                     Buffer.BlockCopy(d, 0, copy, 0, len);
-                    byte[] prev = m.Type == 9 ? s.VideoHeader : m.Type == 8 ? s.AudioHeader : s.Meta;
-                    if (m.Type == 9) s.VideoHeader = copy; else if (m.Type == 8) s.AudioHeader = copy; else s.Meta = copy;
+                    byte[] prev = m.Type == 9 ? s.VideoHeader : m.Type == 8 ? (track > 0 ? s.VodHeader : s.AudioHeader) : s.Meta;
+                    if (m.Type == 9) s.VideoHeader = copy; else if (track > 0) s.VodHeader = copy; else if (m.Type == 8) s.AudioHeader = copy; else s.Meta = copy;
                     if (prev == null) return; // outputs send the first headers when they connect
                 }
                 // Audio-only streams can be cut anywhere.
-                if (m.Type == 8 && !header && !s.SawVideo && now - s.StartedAt > 3000) key = true;
-                s.Buf.Append(m.Type, key, m.Ts, now, d, len, cts);
+                if (m.Type == 8 && track == 0 && !header && !s.SawVideo && now - s.StartedAt > 3000) key = true;
+                s.Buf.Append(m.Type, key, m.Ts, now, d, len, cts, track);
                 if ((s.Buf.Next & 63) == 0) s.Buf.Trim(now - KeepMs(s));
                 foreach (Output o in s.Outputs) o.OnMedia();
             }
@@ -410,6 +420,7 @@ namespace VantixDelay
                 };
                 if (s != null)
                 {
+                    r.VodTrack = s.VodHeader != null;
                     r.Uptime = ((s.Ended ? s.EndedAt : now) - s.StartedAt) / 1000;
                     if (s.Buf.Next > s.Buf.First) r.Buffered = (int)((now - s.Buf[s.Buf.First].At) / 1000);
                 }

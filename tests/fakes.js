@@ -42,7 +42,7 @@ const cmdName = m => m.subarray(3, 3 + m.readUInt16BE(1)).toString();
 
 // ---- fake platform ----
 function platform(port, { reject } = {}) {
-  const p = { frames: [], audio: [], connects: 0, keys: [], socks: new Set(), ended: 0, headers: [], reject };
+  const p = { frames: [], audio: [], vod: [], vodHeaders: 0, connects: 0, keys: [], socks: new Set(), ended: 0, headers: [], reject };
   p.srv = net.createServer(sock => {
     p.connects++; p.socks.add(sock); sock.on('error', () => {}); sock.on('close', () => p.socks.delete(sock));
     let stage = 0, buf = Buffer.alloc(0); const send = (t, sid, b) => sock.write(chunk(3, t, 0, sid, b, 128));
@@ -59,6 +59,7 @@ function platform(port, { reject } = {}) {
         }
         if (c === 'deleteStream') p.ended++;
       } else if (type === 4 && m.readUInt16BE(0) === 7) p.pong = m.readUInt32BE(2);
+      else if (type === 8 && m[0] === 0x95) { if (m[1] === 0) p.vodHeaders++; else p.vod.push({ ts, n: m.readUInt32BE(7) }); }
       else if (type === 9 && m[1] === 1) p.frames.push({ at: Date.now(), ts, key: m[0] >> 4 === 1, n: m.readUInt32BE(5), shown: ts + m.readUIntBE(2, 3), len: m.length, ok: m[m.length - 1] === (m.readUInt32BE(5) & 255) });
       else if (type === 9 || type === 18 || (type === 8 && m[1] === 0)) p.headers.push(type);
       else if (type === 8) { p.lastAudio = ts; p.audio.push({ at: Date.now(), ts, n: m.readUInt32BE(2) }); }
@@ -74,7 +75,7 @@ function platform(port, { reject } = {}) {
 }
 
 // ---- fake OBS: 30 fps, 1 s keyframes ----
-async function obs({ port, key = 'obs-key', fps = 30, gop = 30, kbps = 800, t0 = 0, jitter = 0, aac = false, bframes = false } = {}) {
+async function obs({ port, key = 'obs-key', fps = 30, gop = 30, kbps = 800, t0 = 0, jitter = 0, aac = false, bframes = false, vod = false } = {}) {
   const s = net.connect(port, '127.0.0.1'); s.on('error', () => {}); let stage = 0, buf = Buffer.alloc(0), wait = {}; const o = { sent: {}, n: 0, stall: 0 };
   const rd = new Reader((t, ts, m) => { if (t === 20) { const c = cmdName(m); if (wait[c]) wait[c](m); } });
   const until = c => new Promise(r => { wait[c] = r; });
@@ -87,9 +88,10 @@ async function obs({ port, key = 'obs-key', fps = 30, gop = 30, kbps = 800, t0 =
   o.rejected = reply.includes('BadName'); if (o.rejected) { s.destroy(); return o; }
   w(4, 18, 0, 1, Buffer.concat([str('@setDataFrame'), str('onMetaData'), obj({ width: 1920 })]));
   w(4, 8, t0, 1, Buffer.from([0xaf, 0, 0x12, 0x10])); w(4, 9, t0, 1, Buffer.from([0x17, 0, 0, 0, 0, 1]));
+  if (vod) w(4, 8, t0, 1, Buffer.from('\x95\x00mp4a\x01\x12\x10', 'latin1')); // the Twitch VOD track, as OBS 30.2 and later send it
   const size = Math.round(kbps * 125 / fps), start = Date.now();
   // aac: 1024-sample packets at 48 kHz on their own clock, as OBS sends them. jitter: hold data back for up to this many ms.
-  let an = 0, hold = 0; const audio = (n, ts) => { const b = Buffer.alloc(210); b[0] = 0xaf; b[1] = 1; b.writeUInt32BE(n, 2); w(4, 8, ts, 1, b); };
+  let an = 0, hold = 0; const audio = (n, ts) => { const b = Buffer.alloc(210); b[0] = 0xaf; b[1] = 1; b.writeUInt32BE(n, 2); w(4, 8, ts, 1, b); if (vod) { const v = Buffer.alloc(120); v.write("\x95\x01mp4a\x01", "latin1"); v.writeUInt32BE(n, 7); w(4, 8, ts, 1, v); } };
   // bframes: sent as I P B B P B B, so each P goes out before the two frames shown ahead of it. The GOP is closed.
   const show = i => i === 0 || i > gop - 1 - (gop - 1) % 3 ? 1 : i % 3 === 1 ? 3 : 0;
   let tick = start; const timer = setInterval(() => {
