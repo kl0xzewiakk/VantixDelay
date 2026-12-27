@@ -10,3 +10,23 @@ jobs:
       - run: ./build.ps1
         shell: powershell
       - run: node tests/e2e.js
+  install:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        shell: [powershell, pwsh]
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install, then update over it
+        run: |
+          Get-Content -Raw install.ps1 | iex
+          Get-Content -Raw install.ps1 | iex
+          ldelay --version
+      - name: Check PATH and shortcut in a new process
+        run: |
+          $p = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';'
+          if (@($p -like '*\Programs\LightDelay').Count -ne 1) { throw 'PATH entry missing or duplicated' }
+          if (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'LightDelay.lnk'))) { throw 'No shortcut' }

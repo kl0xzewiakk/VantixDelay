@@ -9,6 +9,24 @@ Add, change or remove stream delay while you are live, without restarting OBS. L
 - **OBS overlay and dock**, Stream Deck commands and global hotkeys.
 - **Private:** it only listens on your own PC. There is no account and no telemetry, and saved stream keys are encrypted for your Windows user.
 
+## Install
+
+Open PowerShell and run:
+
+```powershell
+irm https://raw.githubusercontent.com/kl0xzewiakk/LightDelay/main/install.ps1 | iex
+```
+
+Then open the app:
+
+```powershell
+ldelay start
+```
+
+This installs LightDelay for your user in `%LOCALAPPDATA%\Programs\LightDelay`, checks the download, adds `ldelay` to your PATH and creates a Start menu shortcut. It needs 64-bit Windows 10 or 11, and no administrator rights. Run the same command again to update.
+
+Prefer to do it by hand? Download the zip from [Releases](https://github.com/kl0xzewiakk/LightDelay/releases) and extract it to a permanent folder. The app is not code-signed, so Windows may show a SmartScreen warning the first time.
+
 ## Resource use
 
 Measured in two runs with the window open and a 6 Mbps, 60 fps stream, on a 12-thread PC with 16 GB of RAM:
@@ -21,13 +39,6 @@ Measured in two runs with the window open and a 6 Mbps, 60 fps stream, on a 12-t
 
 Sending video always takes a little CPU, so it is close to zero while streaming, not exactly zero. The buffer uses about 32 MB of RAM at most; longer delays continue in a file in `%APPDATA%\LightDelay` that is deleted when the stream ends. Run `node tests/measure.js` to measure your own PC.
 
-## Install
-
-1. Download the zip from [Releases](https://github.com/kl0xzewiakk/LightDelay/releases) and extract it to a permanent folder.
-2. Open `LightDelay.exe`. It needs 64-bit Windows 10 or 11 and nothing else.
-
-The app is not code-signed, so Windows may show a SmartScreen warning the first time.
-
 ## Set up OBS
 
 1. **Settings > Stream:** choose *Custom*, and set the server to `rtmp://127.0.0.1:1935/live`. Keep your Twitch stream key in the Stream Key box.
@@ -39,7 +50,7 @@ When a delay turns on, viewers see the last seconds again. When it turns off, th
 
 ## Command line
 
-`ldelay.exe` controls the running app. Add its folder to your PATH to use it anywhere.
+`ldelay.exe` controls the running app. The install command makes it available in every terminal.
 
 ```
 ldelay start                 open the app (or: ldelay run, without a window)
