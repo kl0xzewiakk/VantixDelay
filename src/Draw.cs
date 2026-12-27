@@ -178,6 +178,22 @@ namespace VantixDelay
             using (var pen = new Pen(line)) { G.FillPath(br, p); G.DrawPath(pen, p); }
         }
 
+        /// <summary>The VANTIX mark, drawn from the same shapes as logo-mark.svg on vantixfps.pl (64-unit grid).</summary>
+        public void Logo(float x, float y, float size)
+        {
+            GraphicsState st = G.Save();
+            G.TranslateTransform(x, y);
+            G.ScaleTransform(size / 64, size / 64);
+            var mix = new ColorBlend { Colors = new[] { Color.FromArgb(196, 181, 253), Color.FromArgb(139, 92, 246), Color.FromArgb(59, 130, 246) }, Positions = new[] { 0f, .5f, 1f } };
+            using (var b = new LinearGradientBrush(new PointF(70.2f, 32), new PointF(-6.2f, 32), Color.White, Color.White) { InterpolationColors = mix })
+            using (var pen = new Pen(b, 4) { StartCap = LineCap.Round, EndCap = LineCap.Round }) G.DrawArc(pen, 5, 5, 54, 54, 135, 265.3f);
+            Dot(52.7f, 49.4f, 3.4f, Color.FromArgb(147, 197, 253));
+            using (var b = new LinearGradientBrush(new PointF(17, 19), new PointF(47, 48), Color.White, Color.White) { InterpolationColors = mix, WrapMode = WrapMode.TileFlipXY })
+                G.FillPolygon(b, new[] { new PointF(17, 19), new PointF(27, 19), new PointF(32, 33), new PointF(37, 19), new PointF(47, 19), new PointF(35, 48), new PointF(29, 48) });
+            using (var b = new SolidBrush(Color.FromArgb(36, 255, 255, 255))) G.FillPolygon(b, new[] { new PointF(32, 33), new PointF(37, 19), new PointF(47, 19), new PointF(35, 48) });
+            G.Restore(st);
+        }
+
         public void Line(float x1, float y1, float x2, float y2, Color c) { using (var p = new Pen(c)) G.DrawLine(p, x1, y1, x2, y2); }
         public void Dot(float cx, float cy, float r, Color c) { using (var b = new SolidBrush(c)) G.FillEllipse(b, cx - r, cy - r, r * 2, r * 2); }
 

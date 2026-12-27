@@ -29,6 +29,8 @@ namespace VantixDelay
         static int Main(string[] args)
         {
             // "VantixDelay.exe toggle" runs a CLI command without a console window: handy for Stream Deck and shortcuts.
+            if (args.Length > 1 && args[0] == "-port") return StreamDeck.Run(args); // started by the Stream Deck software
+            if (args.Length == 2 && args[0] == "--streamdeck-plugin") { StreamDeck.Save(args[1]); return 0; }
             bool tray = Array.IndexOf(args, "--tray") >= 0, updated = Array.IndexOf(args, "--updated") >= 0;
             if (args.Length > 0 && !tray && !updated) return Cli.Run(args);
             bool first;
@@ -403,9 +405,9 @@ namespace VantixDelay
             using (var b = new SolidBrush(Theme.Sidebar)) p.G.FillRectangle(b, 0, 0, Side, h);
             p.Line(Side, 0, Side, h, Theme.Line);
             p.Line(0, 0, w0, 0, Theme.Line);
-            p.Icon(Icons.Bolt, 27, 32, 26, Theme.Purple, true);
-            p.Text("Vantix", 44, 32, 19, W.Bold, Theme.Purple);
-            p.Text("Delay", 44 + p.Measure("Vantix", 19, W.Bold), 32, 19, W.Semi, Theme.Purple);
+            p.Logo(12, 17, 32);
+            p.Text("Vantix", 51, 32, 19, W.Bold, Theme.Text);
+            p.Text("Delay", 51 + p.Measure("Vantix", 19, W.Bold), 32, 19, W.Bold, Theme.Accent);
 
             Nav(p, "dashboard", Icons.Dashboard, T("Dashboard", "Tableau de bord"), 90);
             Nav(p, "multi", Icons.Globe, T("Multi-stream", "Multi-stream"), 135);
@@ -902,9 +904,56 @@ namespace VantixDelay
                 s.X + 14 + (s.Width - 28) * ax, s.Y + 14 + (s.Height - 28) * ay, ax, ay, size[Array.IndexOf(Config.Sizes, cfg.OverlayBadgeSize)] * s.Width / 332);
         }
 
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+        static extern string SHGetKnownFolderPath([MarshalAs(UnmanagedType.LPStruct)] Guid id, uint flags, IntPtr token);
+
+        string pluginSaved = ""; // "", ok, open or failed
+
+        void SavePlugin()
+        {
+            try
+            {
+                string test = Rename.Env("DOWNLOADS"), dir = string.IsNullOrEmpty(test) ? SHGetKnownFolderPath(new Guid("374DE290-123F-4565-9164-39C4925E467B"), 0, IntPtr.Zero) : test;
+                string file = System.IO.Path.Combine(dir, StreamDeck.FileName);
+                StreamDeck.Save(file);
+                bool known;
+                using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.ClassesRoot.OpenSubKey(".streamDeckPlugin")) known = k != null;
+                pluginSaved = known ? "open" : "ok";
+                // With the Stream Deck software installed, opening the file makes it ask to install the plugin.
+                if (string.IsNullOrEmpty(test)) { if (known) Process.Start(file); else Process.Start("explorer.exe", "/select,\"" + file + "\""); }
+            }
+            catch (Exception) { pluginSaved = "failed"; }
+            Invalidate();
+        }
+
+        float PluginCard(Painter p, float y, float w)
+        {
+            float x = Side + 36, bw = Math.Min(784, w - Side - 72);
+            p.Box(R(x, y, bw, 132), 10, Theme.Field, Theme.Select);
+            p.Logo(x + 16, y + 16, 44);
+            p.Text(T("Stream Deck plugin", "Plugin Stream Deck"), x + 74, y + 28, 16, W.Bold, Theme.Text);
+            p.Text(T("Delay on/off, Set delay, Add seconds, Back to live", "Délai on/off, Régler, Ajouter, Retour au direct"), x + 74, y + 50, 12.5f, W.Regular, Theme.Mute, -1, false, bw - 290);
+            string label = T("Download plugin", "Télécharger");
+            float cw = p.Measure(label, 14, W.Semi) + 36;
+            RectangleF r = R(x + bw - cw - 16, y + 18, cw, 40);
+            p.Box(r, 8, hot == "sdplugin" ? Theme.Accent : Theme.Purple, Color.Transparent);
+            p.Text(label, r.X + cw / 2, r.Y + 20, 14, W.Semi, Color.White, 0);
+            On(r, "sdplugin", SavePlugin);
+            string s = pluginSaved == "ok" ? T("Saved in Downloads. Double-click it on the PC where the Stream Deck software is installed.", "Enregistré dans Téléchargements. Double-cliquez dessus sur le PC où Stream Deck est installé.") :
+                pluginSaved == "open" ? T("Saved in Downloads. Confirm the installation in Stream Deck, then drag the buttons onto your keys.", "Enregistré dans Téléchargements. Confirmez l'installation dans Stream Deck, puis placez les boutons.") :
+                pluginSaved == "failed" ? T("Could not save the file in Downloads.", "Impossible d'enregistrer le fichier dans Téléchargements.") :
+                T("The on/off button shows your current delay. Download the file, open it, and Stream Deck installs it.", "Le bouton on/off affiche votre délai. Téléchargez le fichier, ouvrez-le et Stream Deck l'installe.");
+            p.Line(x + 16, y + 78, x + bw - 16, y + 78, Theme.FieldLine);
+            p.Text(s, x + 16, y + 105, 13, W.Regular, pluginSaved == "failed" ? Theme.Red : pluginSaved == "" ? Theme.Soft : Theme.Green, -1, false, bw - 32);
+            return y + 150;
+        }
+
         void DeckPage(Painter p, float w)
         {
-            float y = Header(p, "Stream Deck", T("Add a System > Open action in Stream Deck and paste one of these. Copying includes the full path. No plugin needed.", "Ajoutez une action Système > Ouvrir dans Stream Deck et collez une de ces commandes. La copie inclut le chemin complet. Sans plugin."), w);
+            float y = Header(p, "Stream Deck", T("One file adds VantixDelay buttons to your Stream Deck.", "Un seul fichier ajoute les boutons VantixDelay à votre Stream Deck."), w);
+            y = PluginCard(p, y, w);
+            Section(p, T("Without the plugin", "Sans le plugin"), y + 10);
+            y = p.Para(T("Add a System > Open action in Stream Deck and paste one of these. Copying includes the full path.", "Ajoutez une action Système > Ouvrir dans Stream Deck et collez une de ces commandes. La copie inclut le chemin complet."), Side + 36, y + 24, Math.Min(760, w - Side - 72), 13.5f, Theme.Mute) + 8;
             string exe = "\"" + Rename.Exe + "\" ";
             y = Copyable(p, "d1", T("Toggle delay", "Activer / désactiver le délai"), exe + "toggle", y, w, "VantixDelay.exe toggle");
             y = Copyable(p, "d2", T("Back to live", "Retour au direct"), exe + "live", y, w, "VantixDelay.exe live");

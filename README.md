@@ -78,13 +78,18 @@ vdelay dest add kick --url rtmps://... --key-prompt
 vdelay --help                everything else
 ```
 
-For Stream Deck, use `VantixDelay.exe toggle` in a *System > Open* action: same commands, no console window.
+## Stream Deck
+
+Open **Stream Deck** in VantixDelay and press **Download plugin**. Open the saved `VantixDelay.streamDeckPlugin` file and Stream Deck installs four buttons: *Delay on/off* (shows your current delay), *Set delay*, *Add seconds* and *Back to live*. It needs Stream Deck 6.4 or newer.
+
+Without the plugin, use `VantixDelay.exe toggle` in a *System > Open* action: the same commands as above, with no console window.
 
 ## Build and test
 
 ```
 powershell -ExecutionPolicy Bypass -File build.ps1
 node tests/e2e.js
+node tests/streamdeck.js
 ```
 
 The build uses the C# compiler that ships with Windows. The tests need Node.js.

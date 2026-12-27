@@ -8,7 +8,7 @@ $core = 'Json','Rename','Config','MediaBuffer','Rtmp','Output','Engine','Http','
 $common = '/nologo','/optimize+','/debug-','/platform:anycpu','/warn:4','/warnaserror+','/codepage:65001',"/win32icon:$root\assets\vantixdelay.ico",
     '/r:System.dll','/r:System.Core.dll','/r:System.Security.dll','/r:System.IO.Compression.dll',
     "/resource:$root\web\dock.html,dock.html","/resource:$root\web\overlay.html,overlay.html","/resource:$root\assets\inter.woff2,inter.woff2"
-& $csc $common /target:winexe "/out:$out\VantixDelay.exe" "/win32manifest:$root\src\app.manifest" /r:System.Drawing.dll /r:System.Windows.Forms.dll $core "$root\src\Draw.cs" "$root\src\OverlayArt.cs" "$root\src\MainForm.cs"
+& $csc $common /target:winexe "/out:$out\VantixDelay.exe" "/win32manifest:$root\src\app.manifest" /r:System.Drawing.dll /r:System.Windows.Forms.dll $core "$root\src\Draw.cs" "$root\src\OverlayArt.cs" "$root\src\StreamDeck.cs" "$root\src\MainForm.cs"
 if ($LASTEXITCODE) { throw 'VantixDelay.exe failed to build' }
 & $csc $common /target:exe "/out:$out\vdelay.exe" $core "$root\src\CliMain.cs"
 if ($LASTEXITCODE) { throw 'vdelay.exe failed to build' }

@@ -11,6 +11,7 @@ jobs:
         shell: powershell
       - run: node tests/e2e.js
       - run: node tests/update.js
+      - run: node tests/streamdeck.js
   install:
     runs-on: windows-latest
     strategy:
