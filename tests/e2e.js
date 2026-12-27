@@ -59,6 +59,11 @@ test(1, 'the overlay sample shows without a stream', async () => {
   await start(); assert.equal(await overlay(), ''); for (const s of ['live', 'adding', 'delayed']) { assert.equal((await cli(['preview', s])).code, 0); assert.equal(await overlay(), s); } assert.equal((await status()).state, 'offline');
   await cli(['preview', 'off']); assert.equal(await overlay(), ''); assert.equal((await cli(['preview', 'nope'])).code, 1); await cli(['preview', 'delayed']);
 });
+test(1, 'overlay opacity is kept within 10 and 100', async () => {
+  for (const v of ['9', '101']) assert.equal((await cli(['config', 'overlayOpacity', v])).code, 1);
+  assert.equal((await status()).overlay.opacity, 100); assert.equal((await cli(['config', 'overlayOpacity', '45'])).code, 0); assert.equal((await status()).overlay.opacity, 45);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'config.json'))).overlayOpacity, 45);
+});
 test(0, 'passes the stream through live to every destination', async () => {
   A = platform(PA); B = platform(PB); if (!daemon) await start(); const o = global.o = await obs(); await sleep(3000);
   assert.deepEqual(A.keys, ['obs-key']); assert.deepEqual(B.keys, ['secret-yt']); near(lag(o, A), 0, 0.15, 'live lag'); assert.deepEqual(A.headers.slice(0, 3).sort(), [18, 8, 9].sort()); assert.equal(A.pong, 9); assert.equal((await status()).state, 'live');

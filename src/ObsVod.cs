@@ -56,7 +56,7 @@ namespace VantixDelay
             string edited = Edit(text);
             if (edited == null) return;
             // OBS writes its settings when it closes and would undo this.
-            if (Process.GetProcessesByName("obs64").Length > 0) throw new ArgumentException("Close OBS first, then try again.");
+            if (string.IsNullOrEmpty(Rename.Env("OBS")) && Process.GetProcessesByName("obs64").Length > 0) throw new ArgumentException("Close OBS first, then try again.");
             string tmp = f + ".vantixdelay-new";
             File.WriteAllText(tmp, edited, utf8);
             File.Replace(tmp, f, f + ".vantixdelay-backup");

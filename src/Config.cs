@@ -47,7 +47,7 @@ namespace VantixDelay
         public string Lang = "en";
         public bool CloseToTray, Hotkeys, AutoUpdate = true;
         public string OverlayTheme = "clean", OverlayPosition = "top-right", OverlayBadgeSize = "m", OverlayAccent = "violet";
-        public int OverlayRadius = 100;
+        public int OverlayRadius = 100, OverlayOpacity = 100;
         public bool OverlayShowLive = true, OverlayPopup = true, OverlayBadge = true, OverlayIcon = true, OverlayMotion = true, OverlayIconMinimal = true,
             OverlayIconMatch, OverlayLiveGreen;
         public List<Destination> Destinations = new List<Destination>();
@@ -110,6 +110,7 @@ namespace VantixDelay
             c.OverlayLiveGreen = Json.Bool(d, "overlayLiveGreen", false);
             c.OverlayBadgeSize = pill ? OneOf(Json.Str(d, "overlayBadgeSize", "m"), Sizes, "m") : "m";
             c.OverlayAccent = OneOf(Json.Str(d, "overlayAccent", "violet"), Accents, "violet");
+            c.OverlayOpacity = Clamp(Json.Int(d, "overlayOpacity", 100), 10, 100);
             c.OverlayRadius = pill ? Clamp(Json.Int(d, "overlayRadius", 100), 0, 100) : 100;
             object list;
             if (d.TryGetValue("destinations", out list) && list is List<object>)
@@ -241,7 +242,7 @@ namespace VantixDelay
             d["overlayBadge"] = OverlayBadge; d["overlayIcon"] = OverlayIcon; d["overlayIconMinimal"] = OverlayIconMinimal;
             d["overlayIconMatch"] = OverlayIconMatch; d["overlayLiveGreen"] = OverlayLiveGreen; d["overlayMotion"] = OverlayMotion;
             d["overlayBadgeSize"] = OverlayBadgeSize;
-            d["overlayAccent"] = OverlayAccent; d["overlayRadius"] = OverlayRadius;
+            d["overlayAccent"] = OverlayAccent; d["overlayRadius"] = OverlayRadius; d["overlayOpacity"] = OverlayOpacity;
         }
 
         void Set(Dictionary<string, object> d)
@@ -273,6 +274,7 @@ namespace VantixDelay
                     case "overlayLiveGreen": OverlayLiveGreen = Flag(d, k); break;
                     case "overlayBadgeSize": OverlayBadgeSize = Choice(d, k, Sizes); break;
                     case "overlayAccent": OverlayAccent = Choice(d, k, Accents); break;
+                    case "overlayOpacity": OverlayOpacity = Range(d, k, 10, 100); break;
                     case "overlayRadius": OverlayRadius = Range(d, k, 0, 100); break;
                     default: throw new ArgumentException("Unknown setting '" + k + "'.");
                 }

@@ -911,6 +911,10 @@ namespace VantixDelay
 
             Card(p, T("BORDER RADIUS", "ARRONDI DES COINS"), x, y, lw, 76);
             Bar(p, "rd", T("Corners", "Coins"), cfg.OverlayRadius + "%", 21, cfg.OverlayRadius / 5, x + 14, y + 32, iw, delegate(int i) { Set("overlayRadius", i * 5); });
+            y += 86;
+
+            Card(p, T("OPACITY", "OPACITÉ"), x, y, lw, 76);
+            Bar(p, "op", T("Whole overlay", "Tout l'overlay"), cfg.OverlayOpacity + "%", 19, cfg.OverlayOpacity / 5 - 2, x + 14, y + 32, iw, delegate(int i) { Set("overlayOpacity", 10 + i * 5); });
             float left = y + 76;
 
             y = top;
@@ -972,7 +976,7 @@ namespace VantixDelay
             float ax = at[1] == "left" ? 0 : at[1] == "right" ? 1 : .5f, ay = at[0] == "top" ? 0 : 1;
             int secs = cfg.LastDelay;
             OverlayArt.Pill(p, cfg, cfg.OverlayTheme, adding ? T(secs + "s delay in 12s", "Délai de " + secs + "s dans 12s") : live ? T("LIVE", "EN DIRECT") : T(secs + "s DELAY", "DÉLAI " + secs + "s"), live, cfg.OverlayRadius,
-                s.X + 14 + (s.Width - 28) * ax, s.Y + 14 + (s.Height - 28) * ay, ax, ay, size[Array.IndexOf(Config.Sizes, cfg.OverlayBadgeSize)] * s.Width / 332);
+                s.X + 14 + (s.Width - 28) * ax, s.Y + 14 + (s.Height - 28) * ay, ax, ay, size[Array.IndexOf(Config.Sizes, cfg.OverlayBadgeSize)] * s.Width / 332, cfg.OverlayOpacity / 100f);
         }
 
         [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]

@@ -11,7 +11,7 @@ html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-famil
 [data-theme=light-glass]{--bg:rgba(225,225,230,.8);--fg:#09090b;--line:rgba(255,255,255,.7);--b:3px;--l:3px;--u:3px}
 #at{position:fixed;inset:0;display:flex;padding:28px}
 #pill{box-sizing:border-box;height:100px;display:flex;align-items:center;overflow:hidden;background:var(--bg);background-clip:padding-box;color:var(--fg);border:var(--b) solid var(--line);border-left:var(--l) solid var(--edge);border-bottom-width:var(--u);border-radius:var(--r);opacity:0;visibility:hidden}
-#pill.on{opacity:1;visibility:visible}
+#pill.on{opacity:var(--o,1);visibility:visible}
 #in{display:flex;align-items:center;gap:20px;padding:0 38px;white-space:nowrap;font-size:42px;font-weight:600;font-feature-settings:"tnum"}
 #words{position:relative;display:block}#words span{display:block}#words .old{position:absolute;left:0;top:0}
 .motion #pill{transition:width .7s cubic-bezier(.22,1,.36,1),opacity .45s ease,transform .7s cubic-bezier(.22,1,.36,1),visibility .45s,background-color .5s,border-color .5s,color .5s}
@@ -36,7 +36,7 @@ function draw(s){
   const light=o.theme==='light'||o.theme==='light-glass',st=document.documentElement.style,b=document.body,pill=$('pill'),inn=$('in');
   let acc=ACC[o.accent]||ACC.violet;if(light&&o.accent==='white')acc='#18181b';if(live&&o.liveGreen)acc='#22b573';
   b.dataset.theme=o.theme;b.className=o.motion?'motion':'';
-  st.setProperty('--acc',acc);st.setProperty('--r',o.radius/2+'px');b.style.setProperty('--ico',o.iconMatch?'var(--fg)':'var(--acc)');
+  st.setProperty('--acc',acc);st.setProperty('--r',o.radius/2+'px');st.setProperty('--o',o.opacity/100);b.style.setProperty('--ico',o.iconMatch?'var(--fg)':'var(--acc)');
   const [v,h]=o.position.split('-');
   $('at').style.alignItems=v==='top'?'flex-start':'flex-end';$('at').style.justifyContent=h==='left'?'flex-start':h==='right'?'flex-end':'center';
   pill.style.zoom=SIZE[o.badgeSize];

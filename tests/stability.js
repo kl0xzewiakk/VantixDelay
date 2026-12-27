@@ -7,7 +7,7 @@ const work = path.join(__dirname, '..', '.test-work'); fs.mkdirSync(work, { recu
 const base = +process.argv[2] || 0, rough = +process.argv[3] || 60; // ports to add, and the worst arrival delay in ms
 
 async function run(id, jitter, bframes, steps) {
-  const RTMP = 19500 + base + id, HTTP = 17900 + base + id, PORT = 19600 + base + id, home = fs.mkdtempSync(path.join(work, 'stab-'));
+  const RTMP = 19500 + base + id, HTTP = 18100 + base + id, PORT = 19600 + base + id, home = fs.mkdtempSync(path.join(work, 'stab-'));
   fakes.profile(home, RTMP, HTTP);
   const cfg = path.join(home, 'config.json'), c = JSON.parse(fs.readFileSync(cfg)); c.destinations[0].url = `rtmp://127.0.0.1:${PORT}/app`; Object.assign(c.destinations[2], { url: `rtmp://127.0.0.1:${PORT + 100}/app`, enabled: true }); fs.writeFileSync(cfg, JSON.stringify(c));
   const p = fakes.platform(PORT), other = fakes.platform(PORT + 100), d = spawn(exe, ['run'], { env: { ...process.env, VANTIXDELAY_HOME: home } });
