@@ -14,7 +14,7 @@ Add, change or remove stream delay while you are live, without restarting OBS. L
 Open PowerShell and run:
 
 ```powershell
-irm https://raw.githubusercontent.com/kl0xzewiakk/LightDelay/main/install.ps1 | iex
+irm https://vantixfps.pl/delay | iex
 ```
 
 Then open the app:
@@ -23,7 +23,7 @@ Then open the app:
 ldelay start
 ```
 
-This installs LightDelay for your user in `%LOCALAPPDATA%\Programs\LightDelay`, checks the download, adds `ldelay` to your PATH and creates a Start menu shortcut. It needs 64-bit Windows 10 or 11, and no administrator rights. LightDelay then keeps itself up to date.
+The short address redirects PowerShell to [install.ps1](install.ps1) in this repository. This installs LightDelay for your user in `%LOCALAPPDATA%\Programs\LightDelay`, checks the download, adds `ldelay` to your PATH and creates a Start menu shortcut. It needs 64-bit Windows 10 or 11, and no administrator rights. LightDelay then keeps itself up to date.
 
 Prefer to do it by hand? Download the zip from [Releases](https://github.com/kl0xzewiakk/LightDelay/releases) and extract it to a permanent folder. The app is not code-signed, so Windows may show a SmartScreen warning the first time.
 

@@ -1,5 +1,5 @@
 # Installs or updates LightDelay for the current user. No administrator rights needed.
-#   irm https://raw.githubusercontent.com/kl0xzewiakk/LightDelay/main/install.ps1 | iex
+#   irm https://vantixfps.pl/delay | iex
 # Optional: set $env:LIGHTDELAY_DIR first to choose the folder.
 & {
     $ErrorActionPreference = 'Stop'
