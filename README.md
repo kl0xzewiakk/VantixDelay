@@ -6,7 +6,8 @@ Add, change or remove stream delay while you are live, without restarting OBS. L
 
 - **Instant:** a delay is on, or off, at the next keyframe. The stream never disconnects.
 - **Several platforms at once:** Twitch, YouTube, Kick, TikTok or any RTMP/RTMPS server. Keep some always live if you like.
-- **OBS overlay and dock**, Stream Deck commands and global hotkeys.
+- **OBS overlay** with a badge and a popup: 6 styles, 12 colours, sizes, corners and a live preview. Changes show in OBS right away.
+- **OBS dock**, Stream Deck commands and global hotkeys.
 - **Private:** it only listens on your own PC. There is no account and no telemetry (only the update check contacts GitHub), and saved stream keys are encrypted for your Windows user.
 
 ## Install
@@ -31,7 +32,9 @@ Prefer to do it by hand? Download the zip from [Releases](https://github.com/kl0
 
 LightDelay checks GitHub for a new release when it opens and every 6 hours. It verifies the download, installs it and reopens itself. It never does this while you are streaming, while the delayed end of a stream is still playing, within a minute after a stream, or while a delay is set for your next stream. It also waits while you are using the window.
 
-Turn it off under **Settings > Update automatically** or with `ldelay config autoUpdate false`. Version 1.0.0 has no updater, so run the install command once to get past it. `ldelay run` (no window) does not update itself.
+To look for an update right now, press **Settings > Check for updates**.
+
+Turn automatic updates off under **Settings > Update automatically** or with `ldelay config autoUpdate false`. Version 1.0.0 has no updater, so run the install command once to get past it. `ldelay run` (no window) does not update itself.
 
 ## Resource use
 
@@ -93,4 +96,4 @@ Change `Version` in [src/Version.cs](src/Version.cs) and push to `main`. When th
 
 LightDelay is an independent project, inspired by InstantDelay. It is not affiliated with InstantDelay, Twitch, YouTube, Kick, TikTok or OBS.
 
-[MIT licence](LICENSE)
+[MIT licence](LICENSE). The overlay uses the [Inter](https://github.com/rsms/inter) font under the [SIL Open Font License](assets/inter-LICENSE.txt).

@@ -44,8 +44,10 @@ namespace LightDelay
         public int BufferSeconds = 60, LastDelay = 30;
         public string Lang = "en";
         public bool CloseToTray, Hotkeys, AutoUpdate = true;
-        public string OverlayTheme = "dark", OverlayPosition = "top-right";
-        public bool OverlayShowLive = true, OverlayPopup = true;
+        public string OverlayTheme = "dark", OverlayPosition = "top-right", OverlayBadgeSize = "m", OverlayPopupSize = "m", OverlayAccent = "violet";
+        public int OverlayRadius;
+        public bool OverlayShowLive = true, OverlayPopup = true, OverlayBadge = true, OverlayIcon = true, OverlayMotion = true,
+            OverlayIconMinimal, OverlayIconMatch, OverlayLiveGreen;
         public List<Destination> Destinations = new List<Destination>();
 
         public static string Home
@@ -99,10 +101,22 @@ namespace LightDelay
             c.CloseToTray = Json.Bool(d, "closeToTray", false);
             c.Hotkeys = Json.Bool(d, "hotkeys", false);
             c.AutoUpdate = Json.Bool(d, "autoUpdate", true);
-            c.OverlayTheme = OneOf(Json.Str(d, "overlayTheme", "dark"), Themes);
+            string theme = Json.Str(d, "overlayTheme", "dark");
+            // Names used before 1.2.0.
+            c.OverlayTheme = theme == "white" ? "light" : theme == "purple" ? "outline" : OneOf(theme, Themes);
             c.OverlayPosition = OneOf(Json.Str(d, "overlayPosition", "top-right"), Positions);
             c.OverlayShowLive = Json.Bool(d, "overlayShowLive", true);
             c.OverlayPopup = Json.Bool(d, "overlayPopup", true);
+            c.OverlayBadge = Json.Bool(d, "overlayBadge", true);
+            c.OverlayIcon = Json.Bool(d, "overlayIcon", true);
+            c.OverlayMotion = Json.Bool(d, "overlayMotion", true);
+            c.OverlayIconMinimal = Json.Bool(d, "overlayIconMinimal", false);
+            c.OverlayIconMatch = Json.Bool(d, "overlayIconMatch", false);
+            c.OverlayLiveGreen = Json.Bool(d, "overlayLiveGreen", false);
+            c.OverlayBadgeSize = OneOf(Json.Str(d, "overlayBadgeSize", "m"), Sizes, "m");
+            c.OverlayPopupSize = OneOf(Json.Str(d, "overlayPopupSize", "m"), Sizes, "m");
+            c.OverlayAccent = OneOf(Json.Str(d, "overlayAccent", "violet"), Accents, "violet");
+            c.OverlayRadius = Clamp(Json.Int(d, "overlayRadius", 0), 0, 100);
             object list;
             if (d.TryGetValue("destinations", out list) && list is List<object>)
                 foreach (object o in (List<object>)list)
@@ -125,8 +139,10 @@ namespace LightDelay
             return c;
         }
 
-        public static readonly string[] Themes = { "dark", "white", "purple" };
-        public static readonly string[] Positions = { "top-left", "top-right", "bottom-left", "bottom-right" };
+        public static readonly string[] Themes = { "dark", "light", "minimalist", "outline", "dark-glass", "light-glass" };
+        public static readonly string[] Sizes = { "s", "m", "l", "xl" };
+        public static readonly string[] Accents = { "red", "orange", "yellow", "lime", "green", "teal", "cyan", "blue", "indigo", "violet", "pink", "white" };
+        public static readonly string[] Positions = { "top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right" };
 
         static string OneOf(string v, string[] a) { return OneOf(v, a, a[0]); }
         static string OneOf(string v, string[] a, string def) { return Array.IndexOf(a, v) >= 0 ? v : def; }
@@ -167,6 +183,7 @@ namespace LightDelay
             d["closeToTray"] = CloseToTray; d["hotkeys"] = Hotkeys; d["autoUpdate"] = AutoUpdate;
             d["overlayTheme"] = OverlayTheme; d["overlayPosition"] = OverlayPosition;
             d["overlayShowLive"] = OverlayShowLive; d["overlayPopup"] = OverlayPopup;
+            OverlayExtras(d);
             d["destinations"] = list;
             Directory.CreateDirectory(Home);
             string tmp = FilePath + ".tmp";
@@ -223,6 +240,15 @@ namespace LightDelay
             x.Delayed = Json.Bool(d, "delayed", x.Delayed);
         }
 
+        /// <summary>The overlay settings added in 1.2.0, for the config file and the CLI.</summary>
+        public void OverlayExtras(Dictionary<string, object> d)
+        {
+            d["overlayBadge"] = OverlayBadge; d["overlayIcon"] = OverlayIcon; d["overlayIconMinimal"] = OverlayIconMinimal;
+            d["overlayIconMatch"] = OverlayIconMatch; d["overlayLiveGreen"] = OverlayLiveGreen; d["overlayMotion"] = OverlayMotion;
+            d["overlayBadgeSize"] = OverlayBadgeSize; d["overlayPopupSize"] = OverlayPopupSize;
+            d["overlayAccent"] = OverlayAccent; d["overlayRadius"] = OverlayRadius;
+        }
+
         void Set(Dictionary<string, object> d)
         {
             foreach (var kv in d)
@@ -243,6 +269,16 @@ namespace LightDelay
                     case "autoUpdate": AutoUpdate = Flag(d, k); break;
                     case "overlayShowLive": OverlayShowLive = Flag(d, k); break;
                     case "overlayPopup": OverlayPopup = Flag(d, k); break;
+                    case "overlayBadge": OverlayBadge = Flag(d, k); break;
+                    case "overlayIcon": OverlayIcon = Flag(d, k); break;
+                    case "overlayMotion": OverlayMotion = Flag(d, k); break;
+                    case "overlayIconMinimal": OverlayIconMinimal = Flag(d, k); break;
+                    case "overlayIconMatch": OverlayIconMatch = Flag(d, k); break;
+                    case "overlayLiveGreen": OverlayLiveGreen = Flag(d, k); break;
+                    case "overlayBadgeSize": OverlayBadgeSize = Choice(d, k, Sizes); break;
+                    case "overlayPopupSize": OverlayPopupSize = Choice(d, k, Sizes); break;
+                    case "overlayAccent": OverlayAccent = Choice(d, k, Accents); break;
+                    case "overlayRadius": OverlayRadius = Range(d, k, 0, 100); break;
                     default: throw new ArgumentException("Unknown setting '" + k + "'.");
                 }
             }

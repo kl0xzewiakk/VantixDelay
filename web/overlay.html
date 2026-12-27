@@ -1,40 +1,63 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>LightDelay overlay</title>
 <style>
-:root{--bg:#0b0912;--fg:#f4f2fb;--mut:#a9a3bf;--line:#2e2747;--acc:#9681e8}
-[data-theme=white]{--bg:#fff;--fg:#15121f;--mut:#605a73;--line:#dcd8ea;--acc:#5e3ed3}
-[data-theme=purple]{--bg:#5e3ed3;--fg:#fff;--mut:#ddd5ff;--line:#7f63e4;--acc:#fff}
-html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-family:"Segoe UI Variable Text","Segoe UI",sans-serif}
-#w{position:fixed;display:flex;flex-direction:column;gap:14px;margin:36px}
-[data-pos^=top] #w{top:0}[data-pos^=bottom] #w{bottom:0;flex-direction:column-reverse}
-[data-pos$=left] #w{left:0;align-items:flex-start}[data-pos$=right] #w{right:0;align-items:flex-end}
-.box{background:var(--bg);color:var(--fg);border:1px solid var(--line);transition:opacity .25s}
-.box[hidden]{display:block;opacity:0}
-#badge{border-radius:99px;padding:10px 20px;font-size:22px;font-weight:600}
-#badge i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:11px;background:var(--acc)}
-#badge.live i{background:#3fcf8e}[data-theme=purple] #badge.live i{background:#8dffce}
-#pop{border-radius:14px;padding:18px 24px;min-width:300px}
-#pop b{display:block;font-size:24px}#pop span{color:var(--mut);font-size:18px}
+@font-face{font-family:Inter;src:url(/inter.woff2);font-weight:500 800}
+/* Sizes are drawn at 124 px badge height and scaled with zoom. */
+html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-family:Inter,"Segoe UI",sans-serif;--bg:#101216;--fg:#fff;--line:#2c2e31;--b:4px;--l:11px;--u:4px;--edge:var(--acc)}
+[data-theme=light]{--bg:#f2f2f4;--fg:#1a1a1e;--b:0px;--l:0px;--u:0px}
+[data-theme=dark-glass]{--bg:rgba(52,52,57,.82);--line:rgba(255,255,255,.2);--l:4px;--edge:var(--line)}
+[data-theme=light-glass]{--bg:rgba(205,205,210,.84);--fg:#050505;--line:#e1e0e3;--l:4px;--edge:var(--line)}
+[data-theme=minimalist]{--bg:rgba(3,3,6,.94);--line:#3c3a41;--l:4px;--edge:color-mix(in srgb,var(--acc) 75%,#fff)}
+[data-theme=outline]{--bg:#0c0e12;--line:var(--acc);--l:4px;--u:14px}
+.at{position:fixed;display:flex;padding:36px;box-sizing:border-box;width:100%;height:100%;pointer-events:none}
+.box{box-sizing:border-box;background:var(--bg);background-clip:padding-box;color:var(--fg);border:var(--b) solid var(--line);border-left:var(--l) solid var(--edge);border-bottom-width:var(--u);border-radius:var(--r);opacity:0;visibility:hidden}
+.box.on{opacity:1;visibility:visible}
+.motion .box{transition:opacity .35s ease,transform .45s cubic-bezier(.16,1,.3,1),visibility .35s;transform:translateY(var(--from))}
+.motion .box.on{transform:none}
+.motion #pop{transform:scale(.92)}.motion #pop.on{transform:none}
+#badge{display:flex;align-items:center;gap:19px;height:124px;padding:0 58px;font-size:47px;font-weight:700;letter-spacing:.01em;white-space:nowrap;font-feature-settings:"tnum"}
+#pop{min-width:456px;min-height:340px;padding:44px 56px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+#pop b{font-size:46px;font-weight:800;color:var(--acc);margin:30px 0 12px;line-height:1.1;white-space:nowrap}
+#pop span{font-size:23px;font-weight:500;opacity:.85;font-feature-settings:"tnum"}
+svg{display:block;fill:none;stroke:var(--ico);stroke-linecap:round;stroke-linejoin:round}
+#radio{width:50px;height:28px;stroke-width:6}#radio circle{fill:var(--ico);stroke:none}
+#dot{width:20px;height:20px;border-radius:50%;background:var(--ico)}
+#pop svg{width:60px;height:60px;stroke-width:1.9;stroke:var(--acc)}
+[hidden]{display:none!important}
 </style></head><body>
-<div id="w"><div id="badge" class="box" hidden><i></i><span id="t"></span></div>
-<div id="pop" class="box" hidden><b id="p1"></b><span id="p2"></span></div></div>
+<div class="at" id="a1"><div id="badge" class="box"><svg id="radio" viewBox="0 0 67 38"><path d="M8.500 3C3 13 3 25 8.500 35M19 9C15 15 15 23 19 29M48 9C52 15 52 23 48 29M58.500 3C64 13 64 25 58.500 35"/><circle cx="33.500" cy="19" r="6.500"/></svg><i id="dot"></i><span id="t"></span></div></div>
+<div class="at" style="align-items:center;justify-content:center"><div id="pop" class="box"><svg viewBox="0 0 24 24"><path id="pi"/></svg><b id="p1"></b><span id="p2"></span></div></div>
 <script>
-const $=i=>document.getElementById(i),fr=new URLSearchParams(location.search).get('lang')==='fr';
-let last=null,flash=0;
+const $=i=>document.getElementById(i),q=new URLSearchParams(location.search).get('lang');
+const ACC={red:'#dc524e',orange:'#e97b34',yellow:'#e2b541',lime:'#93c941',green:'#5dc269',teal:'#57b5a7',cyan:'#51b3cd',blue:'#4f81ef',indigo:'#6466e8',violet:'#8a5cf6',pink:'#db5597',white:'#f4f4f6'};
+const SIZE={s:.38,m:.5,l:.65,xl:.85},POP={s:.6,m:.8,l:1,xl:1.25};
+const BOLT='M13 2L3 14h9l-1 8L21 10h-9z',CLOCK='M12 3a9 9 0 100 18 9 9 0 000-18zM12 7v5l3.200 2';
+let last=null,flash=0,timer=0;
+function put(e,t){if(e.textContent!==t)e.textContent=t}
 function draw(s){
-  document.documentElement.dataset.theme=s.overlay.theme;document.documentElement.dataset.pos=s.overlay.position;
-  const on=s.state!=='offline',live=s.current===0;
-  $('badge').hidden=!on||(live&&!s.overlay.showLive);
-  $('badge').className='box'+(live?' live':'');
-  $('t').textContent=live?(fr?'En direct':'Live'):(fr?'Délai ':'Delay ')+s.current+'s';
+  const o=s.overlay,fr=(q||o.lang)==='fr',on=s.state!=='offline',live=s.current===0,add=s.state==='buffering';
+  const light=o.theme==='light'||o.theme==='light-glass',st=document.documentElement.style,b=document.body;
+  let acc=ACC[o.accent]||ACC.violet;if(light&&o.accent==='white')acc='#1a1a1e';if(live&&!add&&o.liveGreen)acc='#22b573';
+  b.dataset.theme=o.theme;b.className=o.motion?'motion':'';
+  st.setProperty('--acc',acc);st.setProperty('--r',o.radius*.5+'px');
+  const [v,h]=o.position.split('-');
+  $('a1').style.alignItems=v==='top'?'flex-start':'flex-end';$('a1').style.justifyContent=h==='left'?'flex-start':h==='right'?'flex-end':'center';
+  b.style.setProperty('--from',v==='top'?'-24px':'24px');b.style.setProperty('--ico',o.iconMatch?'var(--fg)':'var(--acc)');
+  $('badge').style.zoom=SIZE[o.badgeSize];$('pop').style.zoom=POP[o.popupSize];
+  $('radio').toggleAttribute('hidden',!o.icon||o.iconMinimal);$('dot').hidden=!o.icon||!o.iconMinimal;
+  const show=on&&o.badge&&(!live||add||o.showLive);
+  if(show)put($('t'),add?(fr?'AJOUT DU DÉLAI':'ADDING DELAY'):live?(fr?'EN DIRECT':'LIVE'):(fr?'DIFFÉRÉ ':'DELAYED ')+s.current+'s');
+  $('badge').classList.toggle('on',show);
   if(last&&last.state!=='offline'&&on&&last.current!==s.current)flash=Date.now()+4000;
   last=s;
-  let a='',b='';
-  if(s.state==='buffering'){a=fr?'Ajout du délai':'Adding delay';b=s.target+'s '+(fr?'dans ':'in ')+s.remaining+'s'}
-  else if(on&&Date.now()<flash){a=live?(fr?'Retour au direct':'Back to live'):(fr?'Délai actif':'Delay is on');b=live?(fr?'Aucun délai':'No delay'):s.current+(fr?' secondes':' seconds')}
-  $('pop').hidden=!s.overlay.popup||!a;if(a){$('p1').textContent=a;$('p2').textContent=b}
+  let a='',c='';
+  if(add){a=fr?'AJOUT DU DÉLAI':'ADDING DELAY';c=fr?s.target+' s dans '+s.remaining+' s':s.target+'s in '+s.remaining+'s'}
+  else if(on&&Date.now()<flash){a=live?(fr?'RETOUR AU DIRECT':'BACK LIVE'):(fr?'DÉLAI ACTIF':'DELAY ACTIVE');c=live?(fr?'Stream en temps réel':'Real-time stream'):s.current+(fr?' secondes de décalage':' seconds behind live')}
+  if(a){put($('p1'),a);put($('p2'),c);$('pi').setAttribute('d',live&&!add?BOLT:CLOCK)}
+  $('pop').classList.toggle('on',o.popup&&!!a);
+  clearTimeout(timer);if(a&&!add)timer=setTimeout(()=>last&&draw(last),flash-Date.now()+30);
 }
 const es=new EventSource('/api/events');
 es.onmessage=e=>draw(JSON.parse(e.data));
-es.onerror=()=>{$('badge').hidden=$('pop').hidden=true;last=null};
+es.onerror=()=>{$('badge').classList.remove('on');$('pop').classList.remove('on');last=null};
 </script></body></html>

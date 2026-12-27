@@ -118,6 +118,7 @@ namespace LightDelay
             {
                 if (path == "/") Reply(raw, 200, "text/html; charset=utf-8", Resource("dock.html"));
                 else if (path == "/overlay") Reply(raw, 200, "text/html; charset=utf-8", Resource("overlay.html"));
+                else if (path == "/inter.woff2") Reply(raw, 200, "font/woff2", Bytes("inter.woff2"));
                 else if (path == "/api/status") Reply(raw, 200, "application/json", Status());
                 else if (path == "/api/events") Events(raw);
                 else Reply(raw, 404, "text/plain", "Not found");
@@ -199,9 +200,16 @@ namespace LightDelay
             s.Write(b, 0, b.Length);
         }
 
-        static void Reply(Stream s, int code, string type, string body)
+        static byte[] Bytes(string name)
         {
-            byte[] b = Encoding.UTF8.GetBytes(body);
+            using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
+            using (var m = new MemoryStream()) { s.CopyTo(m); return m.ToArray(); }
+        }
+
+        static void Reply(Stream s, int code, string type, string body) { Reply(s, code, type, Encoding.UTF8.GetBytes(body)); }
+
+        static void Reply(Stream s, int code, string type, byte[] b)
+        {
             Send(s, "HTTP/1.1 " + code + (code == 200 ? " OK" : " Error") + "\r\nContent-Type: " + type + "\r\nContent-Length: " + b.Length +
                 "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: SAMEORIGIN\r\nConnection: close\r\n\r\n");
             s.Write(b, 0, b.Length);

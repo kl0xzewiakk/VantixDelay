@@ -286,6 +286,7 @@ Exit codes: 0 ok, 1 invalid request, 2 bad usage, 3 not running
             d["lang"] = c.Lang; d["closeToTray"] = c.CloseToTray; d["hotkeys"] = c.Hotkeys; d["autoUpdate"] = c.AutoUpdate;
             d["overlayTheme"] = c.OverlayTheme; d["overlayPosition"] = c.OverlayPosition;
             d["overlayShowLive"] = c.OverlayShowLive; d["overlayPopup"] = c.OverlayPopup;
+            c.OverlayExtras(d);
             if (json) { Out.WriteLine(Json.Write(d)); return 0; }
             foreach (var kv in d) Out.WriteLine(kv.Key.PadRight(18) + Json.Write(kv.Value).Trim('"'));
             Out.WriteLine("File:             " + Config.FilePath);

@@ -25,6 +25,27 @@ namespace LightDelay
         readonly int first = 10000, retry = 60000, grace = 60000;
         const int Period = 6 * 3600 * 1000;
         string staged;
+        readonly object gate = new object();
+        volatile bool asked;
+        bool wanted; // the button asked for the install, so an open window is no reason to wait
+
+        /// <summary>What the Settings page shows: "", checking, latest, available, waiting, installing or failed.</summary>
+        public volatile string Status = "";
+        public volatile string Found;
+        public event Action Changed;
+        void Say(string s) { Status = s; Action a = Changed; if (a != null) a(); }
+
+        /// <summary>
+        /// The button in Settings. Checks now, also while automatic updates are off; then a second press installs what was found.
+        /// A stream is never interrupted: the update waits until it is over.
+        /// </summary>
+        public void CheckNow()
+        {
+            if (Status == "checking" || Status == "installing") return;
+            asked = true;
+            Say("checking");
+            timer.Change(0, Timeout.Infinite);
+        }
 
         static string Dir { get { return Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location); } }
         static string Staging { get { return Path.Combine(Config.Home, "update"); } }
@@ -49,31 +70,51 @@ namespace LightDelay
 
         void Tick()
         {
-            int next = Period;
-            try
+            lock (gate)
             {
-                if (engine.AutoUpdate)
+                bool now = asked;
+                asked = false;
+                int next = Period;
+                try
                 {
-                    if (!engine.IdleFor(grace)) next = retry;
-                    else
+                    // Pressed with automatic updates off: the first press only reports, the next one installs.
+                    if (now && (engine.AutoUpdate || Found != null)) wanted = true;
+                    bool install = engine.AutoUpdate || wanted;
+                    if (now && (!install || !engine.IdleFor(0)))
                     {
-                        if (staged == null) staged = Download();
-                        if (staged != null)
+                        Release r = Newest();
+                        Found = r == null ? null : r.Version;
+                        if (r == null) wanted = false;
+                        Say(r == null ? "latest" : install ? "waiting" : "available");
+                        if (install) next = retry;
+                    }
+                    else if (install)
+                    {
+                        if (!now && !engine.IdleFor(grace)) next = retry;
+                        else
                         {
-                            if (uiReady() && engine.HoldForUpdate(grace))
+                            if (staged == null || now) staged = Download();
+                            Found = staged;
+                            if (staged == null) { wanted = false; if (now) Say("latest"); }
+                            else
                             {
-                                try { Install(); }
-                                catch (Exception) { engine.ReleaseHold(); throw; }
-                                restart();
-                                return;
+                                if ((wanted || uiReady()) && engine.HoldForUpdate(now ? 0 : grace))
+                                {
+                                    Say("installing");
+                                    try { Install(); }
+                                    catch (Exception) { engine.ReleaseHold(); throw; }
+                                    restart();
+                                    return;
+                                }
+                                Say("waiting");
+                                next = retry;
                             }
-                            next = retry;
                         }
                     }
                 }
+                catch (Exception) { staged = null; if (now || Status == "installing") Say("failed"); } // offline, read-only folder, bad download: keep running, try again later
+                timer.Change(asked ? 0 : next, Timeout.Infinite);
             }
-            catch (Exception) { staged = null; } // offline, read-only folder, bad download: keep running, try again later
-            timer.Change(next, Timeout.Infinite);
         }
 
         static HttpWebResponse Get(string url)
@@ -102,8 +143,10 @@ namespace LightDelay
             }
         }
 
-        /// <summary>Fetches and verifies a newer release. Returns its version, or null when up to date.</summary>
-        string Download()
+        sealed class Release { public string Version, Url, Digest; }
+
+        /// <summary>The latest release when it is newer than this copy, otherwise null.</summary>
+        Release Newest()
         {
             Dictionary<string, object> rel = Json.ParseObject(System.Text.Encoding.UTF8.GetString(Read(api, 1 << 20)));
             Version v;
@@ -113,15 +156,23 @@ namespace LightDelay
             foreach (object o in (List<object>)assets)
             {
                 var a = o as Dictionary<string, object>;
-                if (a == null || Json.Str(a, "name", "") != "LightDelay-" + v + "-win64.zip") continue;
-                byte[] zip = Read(Json.Str(a, "browser_download_url", ""), 50 << 20);
-                string hash;
-                using (SHA256 sha = SHA256.Create()) hash = BitConverter.ToString(sha.ComputeHash(zip)).Replace("-", "");
-                if (!string.Equals("sha256:" + hash, Json.Str(a, "digest", ""), StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Checksum mismatch");
-                Unpack(zip, v);
-                return v.ToString();
+                if (a != null && Json.Str(a, "name", "") == "LightDelay-" + v + "-win64.zip")
+                    return new Release { Version = v.ToString(), Url = Json.Str(a, "browser_download_url", ""), Digest = Json.Str(a, "digest", "") };
             }
             return null;
+        }
+
+        /// <summary>Fetches and verifies a newer release. Returns its version, or null when up to date.</summary>
+        string Download()
+        {
+            Release r = Newest();
+            if (r == null) return null;
+            byte[] zip = Read(r.Url, 50 << 20);
+            string hash;
+            using (SHA256 sha = SHA256.Create()) hash = BitConverter.ToString(sha.ComputeHash(zip)).Replace("-", "");
+            if (!string.Equals("sha256:" + hash, r.Digest, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Checksum mismatch");
+            Unpack(zip, new Version(r.Version));
+            return r.Version;
         }
 
         static void Unpack(byte[] zip, Version v)
