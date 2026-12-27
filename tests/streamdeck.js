@@ -34,7 +34,7 @@ const until = async (what, f) => { for (let i = 0; i < 60; i++, await sleep(150)
   const P = platform(PLAT); server.listen(WS, '127.0.0.1');
   await run('vdelay.exe', ['dest', 'edit', 'twitch', '--url', `rtmp://127.0.0.1:${PLAT}/app`]);
   await test('one file holds the whole plugin', async () => {
-    await run('VantixDelay.exe', ['--streamdeck-plugin', file]); execFileSync('powershell', ['-NoProfile', '-Command', `Expand-Archive '${file}' '${work}\\out'`]);
+    await run('VantixDelay.exe', ['--streamdeck-plugin', file]); fs.mkdirSync(path.join(work, 'out')); execFileSync(path.join(process.env.SystemRoot, 'System32', 'tar.exe'), ['-xf', file, '-C', path.join(work, 'out')]);
     const dir = path.join(work, 'out', 'pl.vantixfps.delay.sdPlugin'), m = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8')), has = f => assert(fs.existsSync(path.join(dir, f)), f);
     assert.equal(m.Version, await run('vdelay.exe', ['--version']) + '.0'); has(m.CodePath);
     for (const i of [m.Icon, m.CategoryIcon, ...m.Actions.flatMap(a => [a.Icon, ...a.States.map(s => s.Image)])]) { has(i + '.png'); has(i + '@2x.png'); }
