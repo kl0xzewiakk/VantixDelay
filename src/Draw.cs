@@ -245,7 +245,8 @@ namespace VantixDelay
             G.Restore(st);
         }
 
-        public void BigNumber(string s, float cx, float cy, bool delayed)
+        /// <summary>The large delay number. purple and alpha run from 0 to 1. Returns where the unit belongs.</summary>
+        public PointF BigNumber(string s, float cx, float cy, float purple, float alpha)
         {
             Font f = Fonts.Get(124, W.Bold, false);
             using (var p = new GraphicsPath())
@@ -254,11 +255,18 @@ namespace VantixDelay
                 RectangleF b = p.GetBounds();
                 using (var m = new Matrix()) { m.Translate(cx - b.X - b.Width / 2, cy - b.Y - b.Height / 2); p.Transform(m); }
                 b = p.GetBounds();
-                Color top = delayed ? Color.FromArgb(226, 218, 255) : Color.White, bot = delayed ? Color.FromArgb(126, 98, 214) : Color.FromArgb(196, 194, 204);
-                using (var br = new LinearGradientBrush(new RectangleF(b.X, b.Y - 1, b.Width, b.Height + 2), top, bot, 90f)) G.FillPath(br, p);
-                Text("s", b.Right + 8, b.Bottom - 15, 33, W.Semi, Theme.Mute);
+                Color top = Mix(Color.White, Color.FromArgb(226, 218, 255), purple), bot = Mix(Color.FromArgb(196, 194, 204), Color.FromArgb(126, 98, 214), purple);
+                using (var br = new LinearGradientBrush(new RectangleF(b.X, b.Y - 1, b.Width, b.Height + 2), Fade(top, alpha), Fade(bot, alpha), 90f)) G.FillPath(br, p);
+                return new PointF(b.Right + 8, cy + b.Height / 2 - 15);
             }
         }
+
+        public static Color Mix(Color a, Color b, float t)
+        {
+            return Color.FromArgb((int)(a.A + (b.A - a.A) * t), (int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
+        }
+
+        public static Color Fade(Color c, float alpha) { return Color.FromArgb((int)(c.A * Math.Max(0, Math.Min(1, alpha))), c); }
     }
 
     /// <summary>Generates the dithered backdrop: warped sine ridges thresholded with a Bayer matrix. 2 design px per pixel.</summary>

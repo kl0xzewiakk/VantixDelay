@@ -108,6 +108,7 @@ namespace VantixDelay
             tray = new NotifyIcon { Icon = Icon, Text = "VantixDelay" };
             tray.MouseClick += delegate(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) Reveal(); };
             tick.Tick += delegate { Tick(); };
+            frame.Tick += delegate { Frame(); };
             engine.Changed += delegate { if (Interlocked.Exchange(ref refreshQueued, 1) == 0) Post(Refresh2); };
         }
 
@@ -360,6 +361,7 @@ namespace VantixDelay
         {
             if (snap == null) { e.Graphics.Clear(Theme.Main); return; }
             hits.Clear();
+            if (page != "dashboard") { glides.Clear(); rolls.Clear(); } // start from the current state when coming back
             Graphics g = e.Graphics;
             float w = ClientSize.Width / scale, h = ClientSize.Height / scale;
             g.Clear(Theme.Main);
@@ -515,6 +517,61 @@ namespace VantixDelay
             }
         }
 
+        // ---- motion: the timer below runs only while something on the dashboard is changing ----
+
+        const int GlideMs = 480;
+        readonly System.Windows.Forms.Timer frame = new System.Windows.Forms.Timer { Interval = 15 };
+        long movingUntil;
+        sealed class Glide { public float From, To; public long At; }
+        sealed class Roll { public string Old, Text; public long At; public bool Up; }
+        readonly Dictionary<string, Glide> glides = new Dictionary<string, Glide>();
+        readonly Dictionary<string, Roll> rolls = new Dictionary<string, Roll>();
+
+        void Frame()
+        {
+            if (Clock.Now > movingUntil || !Showing) frame.Stop();
+            // The number down to the platform cards; the sidebar and the top bar stand still.
+            float y = Math.Max(0, (ClientSize.Height / scale - 804) / 2) + 145;
+            if (Showing) Invalidate(new Rectangle((int)(Side * scale) + 1, (int)(y * scale), ClientSize.Width, ClientSize.Height));
+        }
+
+        void Animate() { movingUntil = Clock.Now + GlideMs + 30; if (!frame.Enabled) frame.Start(); }
+
+        /// <summary>0 to 1, fast at first and then settling softly.</summary>
+        static float Ease(long since)
+        {
+            float t = 1 - Math.Min(1, (Clock.Now - since) / (float)GlideMs);
+            return 1 - t * t * t * t;
+        }
+
+        /// <summary>Moves a value to its new target instead of jumping. A change on the way continues from where it is.</summary>
+        float To(string key, float target)
+        {
+            Glide g;
+            if (!glides.TryGetValue(key, out g)) { glides[key] = g = new Glide { From = target, To = target, At = -GlideMs }; }
+            float v = g.From + (g.To - g.From) * Ease(g.At);
+            if (g.To != target && SystemInformation.UIEffectsEnabled) { g.From = v; g.To = target; g.At = Clock.Now; Animate(); return v; }
+            g.To = target;
+            return g.From == target ? target : v;
+        }
+
+        /// <summary>Changes a text by rolling the old one out and the new one in. draw gets the text, its opacity and its offset (-1 to 1).</summary>
+        void Rolling(string key, string text, bool up, Action<string, float, float> draw)
+        {
+            Roll r;
+            if (!rolls.TryGetValue(key, out r)) { rolls[key] = r = new Roll { Text = text, At = -GlideMs }; }
+            if (r.Text != text)
+            {
+                r.Old = r.Text; r.Text = text; r.Up = up; r.At = SystemInformation.UIEffectsEnabled ? Clock.Now : -GlideMs;
+                Animate();
+            }
+            float t = Ease(r.At), way = r.Up ? 1 : -1;
+            if (t < 1 && r.Old != null) draw(r.Old, 1 - t * 1.6f, -t * way);
+            draw(text, t, (1 - t) * way);
+        }
+
+        int numberBefore;
+
         void Dashboard(Painter p, float w, float h)
         {
             float cx = Side + (w - Side) / 2, y = Math.Max(0, (h - 804) / 2);
@@ -524,14 +581,20 @@ namespace VantixDelay
             string m1 = "Instant Mode", m2 = "Overlay mode";
             p.Box(R(cx - 127, y + 148, 253, 41), 20.5f, Color.FromArgb(8, 7, 13), Theme.FieldLine);
             bool inst = cfg.Mode == "instant";
-            p.Box(inst ? R(cx - 122, y + 152, 118, 33) : R(cx + 1, y + 152, 121, 33), 16.5f, Color.FromArgb(30, 29, 35), Color.FromArgb(48, 46, 56));
-            p.Text(m1, cx - 63, y + 168.5f, 13.5f, W.Semi, inst ? Theme.Text : hot == "m1" ? Theme.Soft : Theme.Mute, 0);
-            p.Text(m2, cx + 61.5f, y + 168.5f, 13.5f, W.Semi, !inst ? Theme.Text : hot == "m2" ? Theme.Soft : Theme.Mute, 0);
+            float mo = To("mode", inst ? 0 : 1);
+            p.Box(R(cx - 122 + 123 * mo, y + 152, 118 + 3 * mo, 33), 16.5f, Color.FromArgb(30, 29, 35), Color.FromArgb(48, 46, 56));
+            p.Text(m1, cx - 63, y + 168.5f, 13.5f, W.Semi, Painter.Mix(Theme.Text, hot == "m1" ? Theme.Soft : Theme.Mute, mo), 0);
+            p.Text(m2, cx + 61.5f, y + 168.5f, 13.5f, W.Semi, Painter.Mix(hot == "m2" ? Theme.Soft : Theme.Mute, Theme.Text, mo), 0);
             On(R(cx - 127, y + 148, 126, 41), "m1", delegate { Set("mode", "instant"); });
             On(R(cx, y + 148, 126, 41), "m2", delegate { Set("mode", "overlay"); });
 
             p.Spaced(T("CURRENT DELAY", "DÉLAI ACTUEL"), cx, y + 224, 13, W.Regular, Theme.Mute, 1.6f);
-            p.BigNumber(cur.ToString(), cx - 9, y + 304, cur > 0);
+            float purple = To("purple", cur > 0 ? 1 : 0);
+            PointF unit = PointF.Empty;
+            bool up = cur > numberBefore;
+            Rolling("number", cur.ToString(), up, delegate(string s, float a, float dy) { unit = p.BigNumber(s, cx - 9, y + 304 + dy * 30, purple, a); unit.Y -= dy * 30; });
+            numberBefore = cur;
+            p.Text("s", To("unitx", (float)Math.Round(unit.X)), unit.Y, 33, W.Semi, Theme.Mute);
 
             // presets
             int[] v = { 0, 15, 30, 60 };
@@ -540,10 +603,11 @@ namespace VantixDelay
             {
                 int sec = v[i];
                 RectangleF r = R(cx - 247 + i * 126, y + 399, 118, 68);
-                bool on = snap.Target == sec, hh = hot == "p" + sec;
-                p.Box(r, 11, on ? Theme.Select : Color.FromArgb(6, 5, 10), on ? Color.FromArgb(84, 70, 146) : hh ? Theme.Purple : Theme.FieldLine);
+                bool hh = hot == "p" + sec;
+                float on = To("preset" + i, snap.Target == sec ? 1 : 0);
+                p.Box(r, 11, Painter.Mix(Color.FromArgb(6, 5, 10), Theme.Select, on), Painter.Mix(hh ? Theme.Purple : Theme.FieldLine, Color.FromArgb(84, 70, 146), on));
                 p.Text(sec + "s", r.X + 59, r.Y + 27, 15, W.Semi, Theme.Text, 0);
-                p.Text(n[i], r.X + 59, r.Y + 46, 10, W.Semi, on ? Color.FromArgb(178, 168, 220) : Theme.Mute, 0);
+                p.Text(n[i], r.X + 59, r.Y + 46, 10, W.Semi, Painter.Mix(Theme.Mute, Color.FromArgb(178, 168, 220), on), 0);
                 On(r, "p" + sec, delegate { engine.SetDelay(sec); });
             }
 
@@ -567,7 +631,7 @@ namespace VantixDelay
 
             RectangleF b = R(cx + 105, y + 479, 143, 52);
             p.Gradient(b, 11, hot == "go" ? Color.FromArgb(168, 148, 244) : Color.FromArgb(150, 129, 232), hot == "go" ? Color.FromArgb(128, 104, 216) : Color.FromArgb(111, 88, 196), Color.FromArgb(150, 134, 228));
-            p.Text(go, b.X + 71.5f, b.Y + 26, 14.5f, W.Semi, Color.White, 0);
+            Rolling("go", go, active, delegate(string s, float a, float dy) { p.Text(s, b.X + 71.5f, b.Y + 26 + dy * 9, 14.5f, W.Semi, Painter.Fade(Color.White, a), 0); });
             On(b, "go", delegate { if (snap.Target > 0) engine.SetDelay(0); else engine.SetDelay(cfg.LastDelay); });
 
             // status tag
@@ -581,7 +645,7 @@ namespace VantixDelay
             if (Problem.Length > 0) p.Text(Problem, cx, y + 594, 12.5f, W.Semi, Theme.Red, 0, false, w - Side - 60);
             else if (snap.State == "offline") p.Text(T("Waiting for OBS. See Setup if this is your first time.", "En attente d'OBS. Voir Installation pour la première utilisation."), cx, y + 594, 12.5f, W.Regular, Theme.Mute, 0);
 
-            Cards(p, cx, h);
+            Cards(p, cx, h, up);
         }
 
         void SetValue(int s)
@@ -621,7 +685,7 @@ namespace VantixDelay
             p.Icon(i ?? Icons.Globe, cx, cy, size, c, i != null);
         }
 
-        void Cards(Painter p, float cx, float h)
+        void Cards(Painter p, float cx, float h, bool up)
         {
             // Enabled destinations first; three fit, as many as four when needed.
             var l = new List<DestStatus>(snap.Destinations.FindAll(delegate(DestStatus d) { return d.Enabled; }));
@@ -636,10 +700,11 @@ namespace VantixDelay
             {
                 DestStatus d = l[i];
                 bool live = d.State == "live";
+                float lit = To("card" + d.Id, live ? 1 : 0), nx = x + cw - 23;
                 RectangleF r = R(x, top, cw, 105);
                 p.Box(r, 11, Color.FromArgb(3, 2, 6), hot == "card" + i ? Theme.Purple : live ? Color.FromArgb(44, 40, 60) : Theme.FieldLine);
                 using (GraphicsPath path = Painter.Round(r, 11))
-                using (var br = new SolidBrush(live ? Theme.Accent : Color.FromArgb(19, 20, 28)))
+                using (var br = new SolidBrush(Painter.Mix(Color.FromArgb(19, 20, 28), Theme.Accent, lit)))
                 {
                     GraphicsState st = p.G.Save();
                     p.G.SetClip(R(x, top + 69, cw, 37), CombineMode.Intersect);
@@ -649,10 +714,10 @@ namespace VantixDelay
                 Mark(p, d.Platform, x + 34, top + 34, 32, live ? Color.FromArgb(160, 140, 248) : Color.FromArgb(94, 80, 156));
                 p.Text(d.Name, x + 65, top + 23, 14, W.Semi, live ? Theme.Text : Theme.Mute, -1, false, cw - 72);
                 Pill(p, d, x + 65, top + 43);
-                Color fc = live ? Color.FromArgb(22, 14, 54) : Theme.Mute;
+                Color fc = Painter.Mix(Theme.Mute, Color.FromArgb(22, 14, 54), lit);
                 p.Text(T("Current delay", "Délai actuel"), x + 14, top + 87, 11.5f, W.Semi, fc);
                 p.Text("s", x + cw - 14, top + 90, 11, W.Semi, fc, 1);
-                p.Text(d.Current.ToString(), x + cw - 23, top + 86.5f, 20, W.Bold, fc, 1, true);
+                Rolling("card" + d.Id, d.Current.ToString(), up, delegate(string s, float a, float dy) { p.Text(s, nx, top + 86.5f + dy * 9, 20, W.Bold, Painter.Fade(fc, a), 1, true); });
                 On(r, "card" + i, delegate { page = "multi"; scroll = 0; });
             }
         }
@@ -1081,7 +1146,7 @@ namespace VantixDelay
 
         protected override void Dispose(bool d)
         {
-            if (d) { tick.Dispose(); if (backdrop != null) backdrop.Dispose(); }
+            if (d) { tick.Dispose(); frame.Dispose(); if (backdrop != null) backdrop.Dispose(); }
             base.Dispose(d);
         }
     }

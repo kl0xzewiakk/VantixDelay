@@ -10,7 +10,7 @@ body{margin:0;background:#030304;color:#ece9f7;font:14px "Segoe UI Variable Text
 #h{color:#9a96a8;min-height:20px;font-size:13px;margin-bottom:10px}
 .g{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:8px}
 button,input{font:inherit;color:inherit;background:#08070d;border:1px solid #26242e;border-radius:9px;padding:10px 4px;min-width:0}
-button{cursor:pointer;font-weight:600}button:hover{border-color:#5e3ed3}
+button{cursor:pointer;font-weight:600;transition:background-color .35s,border-color .35s}button:hover{border-color:#5e3ed3}
 button:focus-visible,input:focus-visible{outline:2px solid #9681e8;outline-offset:1px}
 button.on{background:#3b326a;border-color:#5a4c9e}
 .r{display:grid;grid-template-columns:1fr 1.4fr;gap:6px}input{text-align:center}
@@ -22,7 +22,7 @@ button.on{background:#3b326a;border-color:#5a4c9e}
 <script>
 const $=i=>document.getElementById(i);let s=null,init=false;
 const post=(p,b)=>fetch('/api/'+p,{method:'POST',body:b?JSON.stringify(b):''}).then(async r=>{const j=await r.json();if(!r.ok)$('h').textContent=j.error;else draw(j)}).catch(()=>{$('h').textContent='VantixDelay is not running'});
-function draw(x){s=x;$('st').className=x.state;$('st').textContent=x.state.toUpperCase();$('n').firstChild.data=x.current;
+function draw(x){s=x;$('st').className=x.state;$('st').textContent=x.state.toUpperCase();if($('n').firstChild.data!=x.current){const up=x.current>+$('n').firstChild.data;$('n').firstChild.data=x.current;if(init&&!matchMedia('(prefers-reduced-motion:reduce)').matches)$('n').animate([{transform:`translateY(${up?22:-22}px)`,opacity:0},{transform:'none',opacity:1}],{duration:500,easing:'cubic-bezier(.22,1,.36,1)'})}
  if(!init){$('v').value=x.lastDelay;init=true}
  $('h').textContent=x.error||(x.state==='offline'?'Waiting for OBS':x.state==='buffering'?x.target+'s in '+x.remaining+'s':x.state==='switching'?'Switching at the next keyframe':'');
  document.querySelectorAll('[data-s]').forEach(b=>b.classList.toggle('on',+b.dataset.s===x.target));

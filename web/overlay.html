@@ -13,16 +13,17 @@ html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-famil
 #pill{box-sizing:border-box;height:100px;display:flex;align-items:center;overflow:hidden;background:var(--bg);background-clip:padding-box;color:var(--fg);border:var(--b) solid var(--line);border-left:var(--l) solid var(--edge);border-bottom-width:var(--u);border-radius:var(--r);opacity:0;visibility:hidden}
 #pill.on{opacity:1;visibility:visible}
 #in{display:flex;align-items:center;gap:20px;padding:0 38px;white-space:nowrap;font-size:42px;font-weight:600;font-feature-settings:"tnum"}
-.motion #pill{transition:width .45s cubic-bezier(.16,1,.3,1),opacity .3s,visibility .3s}
-.motion .swap{animation:in .35s ease}
-@keyframes in{from{opacity:0}}
+#words{position:relative;display:block}#words span{display:block}#words .old{position:absolute;left:0;top:0}
+.motion #pill{transition:width .7s cubic-bezier(.22,1,.36,1),opacity .45s ease,transform .7s cubic-bezier(.22,1,.36,1),visibility .45s,background-color .5s,border-color .5s,color .5s}
+.motion #pill:not(.on){transform:scale(.92)}
+.motion #dot{transition:background-color .5s}.motion svg{transition:stroke .5s}
 svg{display:block;flex:none;fill:none;stroke:var(--ico);stroke-linecap:round;stroke-linejoin:round}
 #radio{width:50px;height:28px;stroke-width:6}#radio circle{fill:var(--ico);stroke:none}
 #clock{width:40px;height:40px;stroke-width:2.4}
 #dot{flex:none;width:20px;height:20px;border-radius:50%;background:var(--ico)}
 [hidden]{display:none!important}
 </style></head><body>
-<div id="at"><div id="pill"><div id="in"><svg id="radio" viewBox="0 0 67 38"><path d="M8.500 3C3 13 3 25 8.500 35M19 9C15 15 15 23 19 29M48 9C52 15 52 23 48 29M58.500 3C64 13 64 25 58.500 35"/><circle cx="33.500" cy="19" r="6.500"/></svg><i id="dot"></i><svg id="clock" viewBox="0 0 24 24"><path d="M12 3a9 9 0 100 18 9 9 0 000-18zM12 7.500V12l3 2"/></svg><span id="t"></span></div></div></div>
+<div id="at"><div id="pill"><div id="in"><svg id="radio" viewBox="0 0 67 38"><path d="M8.500 3C3 13 3 25 8.500 35M19 9C15 15 15 23 19 29M48 9C52 15 52 23 48 29M58.500 3C64 13 64 25 58.500 35"/><circle cx="33.500" cy="19" r="6.500"/></svg><i id="dot"></i><svg id="clock" viewBox="0 0 24 24"><path d="M12 3a9 9 0 100 18 9 9 0 000-18zM12 7.500V12l3 2"/></svg><div id="words"><span id="t"></span></div></div></div></div>
 <script>
 const $=i=>document.getElementById(i),q=new URLSearchParams(location.search).get('lang');
 const ACC={red:'#dc524e',orange:'#e97b34',yellow:'#e2b541',lime:'#93c941',green:'#5dc269',teal:'#57b5a7',cyan:'#51b3cd',blue:'#4f81ef',indigo:'#6466e8',violet:'#8a5cf6',pink:'#db5597',white:'#f4f4f6'};
@@ -44,18 +45,28 @@ function draw(s){
     $('radio').toggleAttribute('hidden',!o.icon||!live||o.iconMinimal);$('dot').hidden=!o.icon||!o.iconMinimal;$('clock').toggleAttribute('hidden',!o.icon||live||o.iconMinimal);
     const text=!say?(live?(fr?'EN DIRECT':'LIVE'):(fr?`DÉLAI ${s.current}s`:`${s.current}s DELAY`)):add?(fr?`Délai de ${s.target}s dans ${s.remaining}s`:`${s.target}s delay in ${s.remaining}s`):live?(fr?'Retour au direct':'Back live'):(fr?`DÉLAI ${s.current}s`:`${s.current}s DELAY`);
     const k=say?(add?'add':'say'+s.current):live?'live':'say'+s.current;
-    if(k!==kind){kind=k;inn.classList.remove('swap');void inn.offsetWidth;inn.classList.add('swap')}
+    if(k!==kind){if(o.motion&&pill.classList.contains('on')&&$('t').textContent!==text)roll(live);kind=k}
     if($('t').textContent!==text)$('t').textContent=text;
     fit();
   }
   pill.classList.toggle('on',show);
   clearTimeout(timer);if(say&&!add)timer=setTimeout(()=>last&&draw(last),flash-Date.now()+30);
 }
+// Rolls the old words out and the new ones in while the pill glides to its new width. Runs once per change.
+function roll(down){
+  const w=$('words'),t=$('t'),way=down?-1:1,ease='cubic-bezier(.22,1,.36,1)';
+  w.querySelectorAll('.old').forEach(e=>e.remove());
+  const old=t.cloneNode(true);old.removeAttribute('id');old.className='old';w.append(old);
+  old.animate([{transform:'none',opacity:1,filter:'blur(0)'},{transform:`translateY(${-70*way}%)`,opacity:0,filter:'blur(5px)'}],{duration:320,easing:'cubic-bezier(.4,0,.6,1)',fill:'forwards'}).onfinish=()=>old.remove();
+  t.getAnimations().forEach(a=>a.cancel());
+  t.animate([{transform:`translateY(${70*way}%)`,opacity:0,filter:'blur(5px)'},{transform:'none',opacity:1,filter:'blur(0)'}],{duration:600,delay:70,easing:ease,fill:'backwards'});
+  $('dot').animate([{transform:'none'},{transform:'scale(1.55)',offset:.3},{transform:'none'}],{duration:700,easing:'ease-in-out'});
+}
 // The width has to be a number for the browser to animate it.
 function fit(){
   const p=$('pill'),i=$('in');i.style.width='max-content';
   const w=parseFloat(getComputedStyle(i).width)+parseFloat(getComputedStyle(i).paddingLeft)*2,c=getComputedStyle(p);
-  p.style.width=Math.ceil(w+parseFloat(c.borderLeftWidth)+parseFloat(c.borderRightWidth))+'px';
+  p.style.width=(w+parseFloat(c.borderLeftWidth)+parseFloat(c.borderRightWidth)).toFixed(1)+'px';
 }
 document.fonts.load('600 42px Inter').then(()=>last&&draw(last));
 const es=new EventSource('/api/events');
