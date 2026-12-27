@@ -1,0 +1,816 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace LightDelay
+{
+    static class Program
+    {
+        [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+
+        [STAThread]
+        static int Main(string[] args)
+        {
+            // "LightDelay.exe toggle" runs a CLI command without a console window: handy for Stream Deck and shortcuts.
+            if (args.Length > 0 && args[0] != "--tray") return Cli.Run(args);
+            bool first;
+            using (var m = new Mutex(true, "LightDelay.SingleInstance", out first))
+            {
+                Config cfg;
+                try { cfg = Config.Load(); }
+                catch (Exception e) { MessageBox.Show(e.Message, "LightDelay", MessageBoxButtons.OK, MessageBoxIcon.Error); return 1; }
+                if (!first)
+                {
+                    try { Client.Call(cfg.HttpPort, "POST", "/api/show", null); } catch (CliError) { }
+                    return 0;
+                }
+                if (Environment.OSVersion.Version.Major < 10) SetProcessDPIAware();
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                Application.Run(new MainForm(cfg, args.Length > 0));
+                return 0;
+            }
+        }
+    }
+
+    sealed class MainForm : Form
+    {
+        const float Side = 204, Top0 = 58;
+
+        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int v, int size);
+        [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr h, int id, uint mod, uint vk);
+        [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr h, int id);
+        [DllImport("user32.dll")] static extern int GetDpiForWindow(IntPtr h);
+
+        sealed class Hit { public RectangleF R; public string Id; public Action Click; public bool Text; }
+
+        readonly Engine engine;
+        readonly HttpServer http;
+        readonly Config cfg;
+        readonly List<Hit> hits = new List<Hit>();
+        readonly System.Windows.Forms.Timer tick = new System.Windows.Forms.Timer { Interval = 1000 };
+        readonly NotifyIcon tray;
+        Snapshot snap;
+        Bitmap backdrop;
+        string page = "dashboard", hot = "", toast = "";
+        long toastUntil;
+        float scale = 1, scroll, contentBottom;
+        TextBox editor;
+        Action<string> commit;
+        bool quitting, startHidden, hotkeysOn, hotkeyFailed;
+        int refreshQueued;
+
+        public MainForm(Config c, bool hidden)
+        {
+            cfg = c;
+            startHidden = hidden;
+            engine = new Engine(c);
+            http = new HttpServer(engine);
+            http.OnShow = delegate { Post(Reveal); };
+            http.OnQuit = delegate { Post(Quit); };
+            Text = "LightDelay";
+            BackColor = Theme.Main;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Opaque, true);
+            AutoScaleMode = AutoScaleMode.None;
+            StartPosition = FormStartPosition.CenterScreen;
+            KeyPreview = true;
+            Icon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);
+            tray = new NotifyIcon { Icon = Icon, Text = "LightDelay" };
+            tray.MouseClick += delegate(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) Reveal(); };
+            tick.Tick += delegate { Tick(); };
+            engine.Changed += delegate { if (Interlocked.Exchange(ref refreshQueued, 1) == 0) Post(Refresh2); };
+        }
+
+        string T(string en, string fr) { return cfg.Lang == "fr" ? fr : en; }
+
+        void Post(Action a)
+        {
+            if (IsHandleCreated && !IsDisposed) try { BeginInvoke(a); } catch (InvalidOperationException) { }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            int on = 1, col = 0x060404;
+            DwmSetWindowAttribute(Handle, 20, ref on, 4);  // dark title bar
+            DwmSetWindowAttribute(Handle, 35, ref col, 4); // matching caption colour (Windows 11)
+            try { scale = GetDpiForWindow(Handle) / 96f; } catch (EntryPointNotFoundException) { scale = DeviceDpi / 96f; }
+            Rectangle wa = Screen.FromHandle(Handle).WorkingArea;
+            // Shrink the whole layout on small screens so nothing is cut off.
+            scale = Math.Min(scale, Math.Min((wa.Width - 40) / 1060f, (wa.Height - 60) / 804f));
+            ClientSize = new Size((int)(1060 * scale), (int)(804 * scale));
+            MinimumSize = SizeFromClientSize(new Size((int)(960 * scale), (int)(740 * scale)));
+            Location = new Point(wa.X + (wa.Width - Width) / 2, wa.Y + (wa.Height - Height) / 2);
+            if (snap == null)
+            {
+                snap = engine.Snap();
+                engine.Start();
+                http.Start();
+                Refresh2();
+            }
+            ApplyHotkeys();
+        }
+
+        protected override void SetVisibleCore(bool v)
+        {
+            if (startHidden && v) { startHidden = false; CreateHandle(); tray.Visible = true; base.SetVisibleCore(false); return; }
+            base.SetVisibleCore(v);
+        }
+
+        void Reveal()
+        {
+            Show();
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Activate();
+            tray.Visible = false;
+            Refresh2();
+        }
+
+        void Quit() { quitting = true; Close(); }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (!quitting && cfg.CloseToTray && e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                EndEdit(false);
+                Hide();
+                tray.ContextMenu = new ContextMenu(new[] {
+                    new MenuItem(T("Open LightDelay", "Ouvrir LightDelay"), delegate { Reveal(); }),
+                    new MenuItem(T("Toggle delay", "Activer / désactiver le délai"), delegate { engine.Toggle(); }),
+                    new MenuItem("-"),
+                    new MenuItem(T("Quit", "Quitter"), delegate { Quit(); }) });
+                tray.Visible = true;
+                UpdateTimer();
+                return;
+            }
+            tray.Visible = false;
+            tray.Dispose();
+            base.OnFormClosing(e);
+        }
+
+        // ---- refresh: only on change, or once a second while a stream is running and the window can be seen ----
+
+        bool Showing { get { return Visible && WindowState != FormWindowState.Minimized; } }
+
+        void Refresh2()
+        {
+            Interlocked.Exchange(ref refreshQueued, 0);
+            snap = engine.Snap();
+            UpdateTimer();
+            if (Showing) Invalidate();
+        }
+
+        void UpdateTimer()
+        {
+            bool want = Showing && (snap.State != "offline" || toast.Length > 0);
+            if (tick.Enabled != want) tick.Enabled = want;
+        }
+
+        void Tick()
+        {
+            snap = engine.Snap();
+            if (toast.Length > 0 && Clock.Now > toastUntil) { toast = ""; Invalidate(); }
+            else if (snap.State == "buffering" || page == "settings") Invalidate();
+            else Invalidate(new Rectangle((int)((ClientSize.Width / scale - 390) * scale), 0, (int)(390 * scale) + 2, (int)(Top0 * scale)));
+            UpdateTimer();
+        }
+
+        void Toast(string s) { toast = s; toastUntil = Clock.Now + 2500; Invalidate(); UpdateTimer(); }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (snap == null) return;
+            EndEdit(true);
+            if (backdrop != null) { backdrop.Dispose(); backdrop = null; }
+            UpdateTimer();
+            Invalidate();
+        }
+
+        // ---- input ----
+
+        Hit At(Point p)
+        {
+            for (int i = hits.Count - 1; i >= 0; i--) if (hits[i].R.Contains(p.X / scale, p.Y / scale)) return hits[i];
+            return null;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            Hit h = At(e.Location);
+            string id = h == null ? "" : h.Id;
+            if (id == hot) return;
+            hot = id;
+            Cursor = h == null ? Cursors.Default : h.Text ? Cursors.IBeam : Cursors.Hand;
+            Invalidate();
+        }
+
+        protected override void OnMouseLeave(EventArgs e) { if (hot.Length > 0) { hot = ""; Invalidate(); } }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            EndEdit(true);
+            if (e.Button != MouseButtons.Left) return;
+            Hit h = At(e.Location);
+            if (h != null) { h.Click(); Invalidate(); }
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            EndEdit(true);
+            ScrollTo(scroll - e.Delta / 2f);
+        }
+
+        void ScrollTo(float v)
+        {
+            float max = Math.Max(0, contentBottom - ClientSize.Height / scale + 24);
+            scroll = Math.Max(0, Math.Min(max, v));
+            Invalidate();
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x312) { if ((int)m.WParam == 1) engine.Toggle(); else engine.SetDelay(0); }
+            else if (m.Msg == 0x2E0 && snap != null) // moved to a monitor with a different DPI
+            {
+                scale = ((int)m.WParam & 0xFFFF) / 96f;
+                MinimumSize = Size.Empty;
+                var r = (Rect)Marshal.PtrToStructure(m.LParam, typeof(Rect));
+                SetBounds(r.L, r.T, r.R - r.L, r.B - r.T);
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        [StructLayout(LayoutKind.Sequential)] struct Rect { public int L, T, R, B; }
+
+        void ApplyHotkeys()
+        {
+            if (hotkeysOn) { UnregisterHotKey(Handle, 1); UnregisterHotKey(Handle, 2); hotkeysOn = false; }
+            hotkeyFailed = false;
+            if (!cfg.Hotkeys) return;
+            const uint ctrlAltNoRepeat = 0x4003;
+            hotkeysOn = true;
+            hotkeyFailed = !RegisterHotKey(Handle, 1, ctrlAltNoRepeat, (uint)Keys.D) | !RegisterHotKey(Handle, 2, ctrlAltNoRepeat, (uint)Keys.L);
+        }
+
+        bool Change(params object[] kv)
+        {
+            var d = new Dictionary<string, object>();
+            for (int i = 0; i < kv.Length; i += 2) d[(string)kv[i]] = kv[i + 1] is int ? (double)(int)kv[i + 1] : kv[i + 1];
+            try { engine.Apply(d); return true; }
+            catch (ArgumentException e) { Toast(e.Message); }
+            catch (IOException e) { Toast(e.Message); }
+            catch (UnauthorizedAccessException e) { Toast(e.Message); }
+            return false;
+        }
+
+        void Set(string k, object v) { Change("op", "set", k, v); }
+        void CopyText(string s)
+        {
+            try { Clipboard.SetText(s); Toast(T("Copied", "Copié")); }
+            catch (ExternalException) { Toast(T("The clipboard is busy. Try again.", "Le presse-papiers est occupé. Réessayez.")); }
+        }
+
+        void Edit(RectangleF r, string value, bool secret, bool center, Action<string> done)
+        {
+            EndEdit(true);
+            commit = done;
+            editor = new TextBox
+            {
+                BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text, Text = value, UseSystemPasswordChar = secret,
+                TextAlign = center ? HorizontalAlignment.Center : HorizontalAlignment.Left, Font = new Font("Segoe UI", 14 * scale, GraphicsUnit.Pixel)
+            };
+            int h = editor.PreferredHeight;
+            editor.SetBounds((int)(r.X * scale), (int)((r.Y + r.Height / 2) * scale) - h / 2, (int)(r.Width * scale), h);
+            editor.KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.KeyCode != Keys.Enter && e.KeyCode != Keys.Escape) return;
+                e.SuppressKeyPress = true;
+                EndEdit(e.KeyCode == Keys.Enter);
+            };
+            editor.LostFocus += delegate { if (!Disposing && !quitting) Post(delegate { EndEdit(true); }); };
+            Controls.Add(editor);
+            editor.Focus();
+            editor.SelectAll();
+        }
+
+        void EndEdit(bool save)
+        {
+            TextBox t = editor;
+            if (t == null) return;
+            editor = null;
+            string v = t.Text;
+            Controls.Remove(t);
+            t.Dispose();
+            if (save) commit(v);
+            Invalidate();
+        }
+
+        // ---- drawing ----
+
+        void On(RectangleF r, string id, Action click, bool text = false) { hits.Add(new Hit { R = r, Id = id, Click = click, Text = text }); }
+        static RectangleF R(float x, float y, float w, float h) { return new RectangleF(x, y, w, h); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (snap == null) { e.Graphics.Clear(Theme.Main); return; }
+            hits.Clear();
+            Graphics g = e.Graphics;
+            float w = ClientSize.Width / scale, h = ClientSize.Height / scale;
+            g.Clear(Theme.Main);
+            g.ScaleTransform(scale, scale);
+            var p = new Painter(g);
+
+            if (backdrop == null) backdrop = Backdrop.Make(Math.Max(2, (int)((w - Side) / 2)), Math.Max(2, (int)((h - Top0) / 2)));
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            g.DrawImage(backdrop, R(Side, Top0, w - Side, h - Top0));
+            g.InterpolationMode = InterpolationMode.Default;
+
+            GraphicsState st = g.Save();
+            if (page != "dashboard")
+            {
+                using (var b = new SolidBrush(Color.FromArgb(200, Theme.Main))) g.FillRectangle(b, Side, Top0, w - Side, h - Top0);
+                g.SetClip(R(Side, Top0, w - Side, h - Top0), CombineMode.Intersect);
+            }
+            switch (page)
+            {
+                case "dashboard": Dashboard(p, w, h); break;
+                case "multi": Multi(p, w); break;
+                case "overlay": OverlayPage(p, w); break;
+                case "deck": DeckPage(p, w); break;
+                case "setup": SetupPage(p, w); break;
+                case "help": HelpPage(p, w); break;
+                case "settings": SettingsPage(p, w); break;
+            }
+            g.Restore(st);
+            // Scrolled content must not be clickable underneath the top bar.
+            if (page != "dashboard") hits.Add(new Hit { R = R(Side, 0, w, Top0), Id = "", Click = delegate { } });
+            Sidebar(p, h);
+            TopBar(p, w);
+            if (toast.Length > 0)
+            {
+                float tw = Math.Min(w - Side - 60, p.Measure(toast, 13.5f, W.Semi) + 36), tx = Side + (w - Side - tw) / 2;
+                p.Box(R(tx, h - 64, tw, 40), 10, Color.FromArgb(30, 25, 52), Theme.Select);
+                p.Text(toast, tx + 18, h - 44, 13.5f, W.Semi, Theme.Text, -1, false, tw - 36);
+            }
+        }
+
+        void Sidebar(Painter p, float h)
+        {
+            using (var b = new SolidBrush(Theme.Sidebar)) p.G.FillRectangle(b, 0, 0, Side, h);
+            p.Line(Side, 0, Side, h, Theme.Line);
+            p.Line(0, 0, w0, 0, Theme.Line);
+            p.Icon(Icons.Bolt, 27, 32, 26, Theme.Purple, true);
+            p.Text("Light", 44, 32, 19, W.Bold, Theme.Purple);
+            p.Text("Delay", 44 + p.Measure("Light", 19, W.Bold), 32, 19, W.Semi, Theme.Purple);
+
+            Nav(p, "dashboard", Icons.Dashboard, T("Dashboard", "Tableau de bord"), 90);
+            Nav(p, "multi", Icons.Globe, T("Multi-stream", "Multi-stream"), 135);
+            Nav(p, "overlay", Icons.Monitor, "Overlay", 179);
+            Nav(p, "deck", Icons.Deck, "Stream Deck", 224);
+            Nav(p, "setup", Icons.Tools, T("Setup", "Installation"), 269);
+            Nav(p, "help", Icons.Help, T("Help", "Aide"), h - 147);
+            using (var b = new LinearGradientBrush(R(12, 0, 180, 1), Color.Transparent, Theme.Select, 0f) { InterpolationColors = new ColorBlend { Colors = new[] { Theme.Sidebar, Color.FromArgb(46, 40, 84), Theme.Sidebar }, Positions = new[] { 0f, .5f, 1f } } })
+                p.G.FillRectangle(b, 13, h - 115, 178, 1);
+            Nav(p, "settings", Icons.Gear, T("Settings", "Paramètres"), h - 83);
+
+            p.Line(0, h - 52, Side, h - 52, Theme.Line);
+            p.Box(R(10, h - 41, 182, 32), 7, Theme.Field, Theme.FieldLine);
+            Lang(p, "en", 12, h); Lang(p, "fr", 101, h);
+        }
+
+        const float w0 = 4000;
+
+        void Lang(Painter p, string l, float x, float h)
+        {
+            RectangleF r = R(x, h - 39, 89, 28);
+            bool on = cfg.Lang == l;
+            if (on) p.Box(r, 6, Color.FromArgb(38, 37, 40), Color.Transparent);
+            p.Text(l.ToUpperInvariant(), x + 44.5f, h - 25, 12, W.Bold, on || hot == "lang" + l ? Theme.Text : Theme.Dim, 0);
+            On(r, "lang" + l, delegate { Set("lang", l); });
+        }
+
+        void Nav(Painter p, string id, string icon, string label, float cy)
+        {
+            RectangleF r = R(6, cy - 21, 189, 42);
+            bool on = page == id, h = hot == "nav" + id;
+            if (on) p.Box(r, 9, Color.FromArgb(26, 22, 48), Color.FromArgb(52, 44, 92));
+            else if (h) p.Box(r, 9, Color.FromArgb(14, 13, 20), Color.Transparent);
+            Color c = on ? Theme.Accent : h ? Theme.Text : Theme.Soft;
+            p.Icon(icon, 28, cy, 17, c, false);
+            p.Text(label, 47, cy, 14, W.Semi, c);
+            On(r, "nav" + id, delegate { page = id; scroll = 0; });
+        }
+
+        void TopBar(Painter p, float w)
+        {
+            using (var b = new SolidBrush(Color.FromArgb(page == "dashboard" ? 150 : 255, Theme.Main))) p.G.FillRectangle(b, Side + 1, 1, w, Top0 - 1);
+            p.Line(Side, Top0, w, Top0, Theme.Line);
+            string s; Color c, bg, ln;
+            switch (snap.State)
+            {
+                case "live": s = "LIVE"; break;
+                case "delayed": s = T("DELAYED", "DIFFÉRÉ"); break;
+                case "buffering": s = T("BUFFERING", "MISE EN TAMPON"); break;
+                case "switching": s = T("SWITCHING", "BASCULE"); break;
+                default: s = T("OFFLINE", "HORS LIGNE"); break;
+            }
+            if (snap.State == "live") { c = Theme.Green; bg = Color.FromArgb(7, 22, 16); ln = Color.FromArgb(24, 66, 48); }
+            else if (snap.State == "offline") { c = Theme.Mute; bg = Color.FromArgb(10, 9, 14); ln = Theme.FieldLine; }
+            else { c = Theme.Accent; bg = Color.FromArgb(28, 22, 44); ln = Color.FromArgb(58, 48, 98); }
+            float cw = p.Measure(s, 12.5f, W.Semi) + 43;
+            p.Box(R(223, 14, cw, 32), 16, bg, ln);
+            p.Dot(240, 30, 4, c);
+            p.Text(s, 252, 30, 12.5f, W.Semi, c);
+
+            long up = snap.Uptime;
+            Chip(p, w - 366, 101, "IN", Human(snap.BytesIn));
+            Chip(p, w - 252, 114, "OUT", Human(snap.BytesOut));
+            p.Box(R(w - 127, 15, 107, 31), 8, Theme.Field, Color.FromArgb(44, 41, 56));
+            p.Icon(Icons.Clock, w - 107, 30.5f, 14, Theme.Mute, false);
+            p.Text(string.Format("{0:00}:{1:00}:{2:00}", up / 3600, up / 60 % 60, up % 60), w - 93, 30.5f, 12.5f, W.Bold, Theme.Soft, -1, true);
+        }
+
+        static void Chip(Painter p, float x, float w, string l, string v)
+        {
+            p.Box(R(x, 15, w, 31), 8, Theme.Field, Theme.FieldLine);
+            p.Text(l, x + 11, 30.5f, 11.5f, W.Semi, Theme.Dim);
+            p.Text(v, x + w - 11, 30.5f, 12, W.Bold, Theme.Text, 1);
+        }
+
+        static string Human(long b)
+        {
+            if (b < 1000) return b + " B";
+            string[] u = { "KB", "MB", "GB", "TB" };
+            double v = b; int i = -1;
+            while (v >= 1000 && i < 3) { v /= 1000; i++; }
+            return v.ToString(v < 100 ? "0.0" : "0", System.Globalization.CultureInfo.InvariantCulture) + " " + u[i];
+        }
+
+        string Problem { get { return snap.Error.Length > 0 ? snap.Error : http.Error; } }
+
+        void Dashboard(Painter p, float w, float h)
+        {
+            float cx = Side + (w - Side) / 2, y = Math.Max(0, (h - 804) / 2);
+            int cur = snap.State == "offline" ? snap.Target : snap.Current;
+
+            // mode switch
+            string m1 = "Instant Mode", m2 = "Overlay mode";
+            p.Box(R(cx - 127, y + 148, 253, 41), 20.5f, Color.FromArgb(8, 7, 13), Theme.FieldLine);
+            bool inst = cfg.Mode == "instant";
+            p.Box(inst ? R(cx - 122, y + 152, 118, 33) : R(cx + 1, y + 152, 121, 33), 16.5f, Color.FromArgb(30, 29, 35), Color.FromArgb(48, 46, 56));
+            p.Text(m1, cx - 63, y + 168.5f, 13.5f, W.Semi, inst ? Theme.Text : hot == "m1" ? Theme.Soft : Theme.Mute, 0);
+            p.Text(m2, cx + 61.5f, y + 168.5f, 13.5f, W.Semi, !inst ? Theme.Text : hot == "m2" ? Theme.Soft : Theme.Mute, 0);
+            On(R(cx - 127, y + 148, 126, 41), "m1", delegate { Set("mode", "instant"); });
+            On(R(cx, y + 148, 126, 41), "m2", delegate { Set("mode", "overlay"); });
+
+            p.Spaced(T("CURRENT DELAY", "DÉLAI ACTUEL"), cx, y + 224, 13, W.Regular, Theme.Mute, 1.6f);
+            p.BigNumber(cur.ToString(), cx - 9, y + 304, cur > 0);
+
+            // presets
+            int[] v = { 0, 15, 30, 60 };
+            string[] n = { "LIVE", T("QUICK", "RAPIDE"), T("MEDIUM", "MOYEN"), "LONG" };
+            for (int i = 0; i < 4; i++)
+            {
+                int sec = v[i];
+                RectangleF r = R(cx - 247 + i * 126, y + 399, 118, 68);
+                bool on = snap.Target == sec, hh = hot == "p" + sec;
+                p.Box(r, 11, on ? Theme.Select : Color.FromArgb(6, 5, 10), on ? Color.FromArgb(84, 70, 146) : hh ? Theme.Purple : Theme.FieldLine);
+                p.Text(sec + "s", r.X + 59, r.Y + 27, 15, W.Semi, Theme.Text, 0);
+                p.Text(n[i], r.X + 59, r.Y + 46, 10, W.Semi, on ? Color.FromArgb(178, 168, 220) : Theme.Mute, 0);
+                On(r, "p" + sec, delegate { engine.SetDelay(sec); });
+            }
+
+            // stepper + main button
+            bool active = snap.Target > 0;
+            string go = active ? T("Disable Delay", "Désactiver") : T("Enable Delay", "Activer le délai");
+            RectangleF box = R(cx - 247, y + 479, 344, 52);
+            p.Box(box, 11, Color.FromArgb(5, 4, 9), Theme.FieldLine);
+            p.Line(box.X + 36, box.Y, box.X + 36, box.Bottom, Theme.FieldLine);
+            p.Line(box.Right - 36, box.Y, box.Right - 36, box.Bottom, Theme.FieldLine);
+            p.Text("−", box.X + 18, box.Y + 26, 17, W.Regular, hot == "minus" ? Theme.Text : Theme.Soft, 0);
+            p.Text("+", box.Right - 18, box.Y + 26, 17, W.Regular, hot == "plus" ? Theme.Text : Theme.Soft, 0);
+            string val = cfg.LastDelay.ToString();
+            float vw = p.Measure(val, 16, W.Semi), sw = p.Measure(" sec", 11, W.Semi), vx = box.X + 172 - (vw + sw) / 2;
+            p.Text(val, vx, box.Y + 26, 16, W.Semi, Theme.Text);
+            p.Text(" sec", vx + vw, box.Y + 27.5f, 11, W.Semi, Theme.Mute);
+            On(R(box.X, box.Y, 36, 52), "minus", delegate { Step(-5); });
+            On(R(box.Right - 36, box.Y, 36, 52), "plus", delegate { Step(5); });
+            RectangleF mid = R(box.X + 37, box.Y + 1, 270, 50);
+            On(mid, "value", delegate { Edit(R(mid.X + 40, mid.Y, 190, 50), cfg.LastDelay.ToString(), false, true, delegate(string s) { int x; if (int.TryParse(s, out x)) SetValue(x); }); }, true);
+
+            RectangleF b = R(cx + 105, y + 479, 143, 52);
+            p.Gradient(b, 11, hot == "go" ? Color.FromArgb(168, 148, 244) : Color.FromArgb(150, 129, 232), hot == "go" ? Color.FromArgb(128, 104, 216) : Color.FromArgb(111, 88, 196), Color.FromArgb(150, 134, 228));
+            p.Text(go, b.X + 71.5f, b.Y + 26, 14.5f, W.Semi, Color.White, 0);
+            On(b, "go", delegate { if (snap.Target > 0) engine.SetDelay(0); else engine.SetDelay(cfg.LastDelay); });
+
+            // status tag
+            string tag = snap.State == "buffering" ? snap.Target + "s " + T("IN", "DANS") + " " + snap.Remaining + "s"
+                : snap.State == "switching" ? T("AT NEXT KEYFRAME", "À LA PROCHAINE IMAGE CLÉ")
+                : inst ? T("INSTANT MODE", "MODE INSTANTANÉ") : T("OVERLAY MODE", "MODE OVERLAY");
+            float tw = p.Measure(tag, 11, W.Semi) + 24;
+            p.Box(R(cx - tw / 2 - 5, y + 538, tw, 26), 13, Color.FromArgb(15, 10, 38), Color.FromArgb(58, 46, 110));
+            p.Text(tag, cx - 5, y + 551, 11, W.Semi, Theme.Accent, 0);
+
+            if (Problem.Length > 0) p.Text(Problem, cx, y + 594, 12.5f, W.Semi, Theme.Red, 0, false, w - Side - 60);
+            else if (snap.State == "offline") p.Text(T("Waiting for OBS. See Setup if this is your first time.", "En attente d'OBS. Voir Installation pour la première utilisation."), cx, y + 594, 12.5f, W.Regular, Theme.Mute, 0);
+
+            Cards(p, cx, h);
+        }
+
+        void SetValue(int s)
+        {
+            s = Config.Clamp(s, 1, Config.MaxDelay);
+            if (snap.Target > 0) { engine.SetDelay(s); return; }
+            lock (engine.Gate) cfg.LastDelay = s;
+            Invalidate();
+        }
+
+        void Step(int by) { SetValue(by > 0 ? cfg.LastDelay / 5 * 5 + 5 : (cfg.LastDelay - 1) / 5 * 5); }
+
+        string StateLabel(DestStatus d)
+        {
+            switch (d.State)
+            {
+                case "live": return "LIVE";
+                case "connecting": return T("CONNECTING", "CONNEXION");
+                case "error": return T("ERROR", "ERREUR");
+                case "off": return T("OFF", "DÉSACTIVÉ");
+                default: return T("WAITING FOR STREAM", "EN ATTENTE DU FLUX");
+            }
+        }
+
+        void Pill(Painter p, DestStatus d, float x, float cy)
+        {
+            string s = StateLabel(d);
+            Color c = d.State == "live" ? Theme.Green : d.State == "error" ? Theme.Red : Theme.Mute;
+            float w = p.Measure(s, 9.5f, W.Bold) + 14;
+            p.Box(R(x, cy - 8.5f, w, 17), 8.5f, d.State == "live" ? Color.FromArgb(7, 26, 18) : Color.FromArgb(17, 16, 23), d.State == "live" ? Color.FromArgb(28, 80, 56) : Theme.FieldLine);
+            p.Text(s, x + 7, cy, 9.5f, W.Bold, c);
+        }
+
+        static void Mark(Painter p, string platform, float cx, float cy, float size, Color c)
+        {
+            string i = Icons.Platform(platform);
+            p.Icon(i ?? Icons.Globe, cx, cy, size, c, i != null);
+        }
+
+        void Cards(Painter p, float cx, float h)
+        {
+            // Enabled destinations first; three fit, as many as four when needed.
+            var l = new List<DestStatus>(snap.Destinations.FindAll(delegate(DestStatus d) { return d.Enabled; }));
+            l.AddRange(snap.Destinations.FindAll(delegate(DestStatus d) { return !d.Enabled; }));
+            float top = h - 129;
+            string title = T("Current streaming platforms", "Plateformes de diffusion actuelles");
+            int show = l.Count > 3 && l[3].Enabled ? 4 : Math.Min(3, l.Count);
+            if (l.Count > show) title += "  (+" + (l.Count - show) + ")";
+            p.Text(title, cx, h - 147, 11.5f, W.Semi, Theme.Mute, 0);
+            float cw = show == 4 ? 190 : 241, gap = 11, x = cx - (show * cw + (show - 1) * gap) / 2;
+            for (int i = 0; i < show; i++, x += cw + gap)
+            {
+                DestStatus d = l[i];
+                bool live = d.State == "live";
+                RectangleF r = R(x, top, cw, 105);
+                p.Box(r, 11, Color.FromArgb(3, 2, 6), hot == "card" + i ? Theme.Purple : live ? Color.FromArgb(44, 40, 60) : Theme.FieldLine);
+                using (GraphicsPath path = Painter.Round(r, 11))
+                using (var br = new SolidBrush(live ? Theme.Accent : Color.FromArgb(19, 20, 28)))
+                {
+                    GraphicsState st = p.G.Save();
+                    p.G.SetClip(R(x, top + 69, cw, 37), CombineMode.Intersect);
+                    p.G.FillPath(br, path);
+                    p.G.Restore(st);
+                }
+                Mark(p, d.Platform, x + 34, top + 34, 32, live ? Color.FromArgb(160, 140, 248) : Color.FromArgb(94, 80, 156));
+                p.Text(d.Name, x + 65, top + 23, 14, W.Semi, live ? Theme.Text : Theme.Mute, -1, false, cw - 72);
+                Pill(p, d, x + 65, top + 43);
+                Color fc = live ? Color.FromArgb(22, 14, 54) : Theme.Mute;
+                p.Text(T("Current delay", "Délai actuel"), x + 14, top + 87, 11.5f, W.Semi, fc);
+                p.Text("s", x + cw - 14, top + 90, 11, W.Semi, fc, 1);
+                p.Text(d.Current.ToString(), x + cw - 23, top + 86.5f, 20, W.Bold, fc, 1, true);
+                On(r, "card" + i, delegate { page = "multi"; scroll = 0; });
+            }
+        }
+
+        // ---- other pages ----
+
+        float Header(Painter p, string t, string sub, float w)
+        {
+            float y = Top0 + 30 - scroll;
+            p.Text(t, Side + 36, y + 14, 25, W.Bold, Theme.Text);
+            y = p.Para(sub, Side + 36, y + 38, Math.Min(700, w - Side - 72), 14, Theme.Mute);
+            return y + 20;
+        }
+
+        void Section(Painter p, string t, float y) { p.Text(t, Side + 36, y, 15, W.Semi, Theme.Text); }
+
+        float Copyable(Painter p, string id, string label, string value, float y, float w, string shown = null)
+        {
+            float x = Side + 36, bw = Math.Min(784, w - Side - 72);
+            p.Text(label, x, y + 9, 12.5f, W.Semi, Theme.Mute);
+            RectangleF r = R(x, y + 22, bw, 42);
+            p.Box(r, 9, Theme.Field, hot == id ? Theme.Purple : Theme.FieldLine);
+            p.Text(shown ?? value, x + 14, y + 43, 13.5f, W.Regular, Theme.Text, -1, true, bw - 60);
+            p.Icon(Icons.Copy, r.Right - 22, y + 43, 16, hot == id ? Theme.Accent : Theme.Mute, false);
+            On(r, id, delegate { CopyText(value); });
+            return y + 80;
+        }
+
+        void Switch(Painter p, string id, bool on, float x, float cy, Action click)
+        {
+            RectangleF r = R(x, cy - 11, 40, 22);
+            p.Box(r, 11, on ? Theme.Purple : Color.FromArgb(24, 22, 32), hot == id ? Theme.Accent : on ? Theme.Purple : Color.FromArgb(48, 45, 60));
+            p.Dot(on ? x + 29 : x + 11, cy, 7.5f, on ? Color.White : Theme.Mute);
+            On(r, id, click);
+        }
+
+        float Option(Painter p, string id, string label, string sub, bool on, float y, float w, Action click)
+        {
+            float x = Side + 36, bw = Math.Min(784, w - Side - 72);
+            p.Text(label, x, y + 11, 14, W.Semi, Theme.Text);
+            if (sub.Length > 0) p.Text(sub, x, y + 31, 12.5f, W.Regular, Theme.Mute, -1, false, bw - 60);
+            Switch(p, id, on, x + bw - 40, y + (sub.Length > 0 ? 20 : 11), click);
+            return y + (sub.Length > 0 ? 56 : 38);
+        }
+
+        float Choices(Painter p, string id, string[] values, string[] labels, string cur, float x, float y, Action<string> pick)
+        {
+            for (int i = 0; i < values.Length; i++)
+            {
+                string v = values[i];
+                float w = p.Measure(labels[i], 13, W.Semi) + 30;
+                RectangleF r = R(x, y, w, 36);
+                bool on = v == cur;
+                p.Box(r, 9, on ? Theme.Select : Theme.Field, on ? Color.FromArgb(84, 70, 146) : hot == id + v ? Theme.Purple : Theme.FieldLine);
+                p.Text(labels[i], x + w / 2, y + 18, 13, W.Semi, on ? Theme.Text : Theme.Soft, 0);
+                On(r, id + v, delegate { pick(v); });
+                x += w + 8;
+            }
+            return y + 36;
+        }
+
+        void Field(Painter p, string id, string shown, bool empty, string value, bool secret, RectangleF r, Action<string> done)
+        {
+            p.Box(r, 8, Theme.Field, hot == id ? Theme.Purple : Theme.FieldLine);
+            p.Text(shown, r.X + 12, r.Y + r.Height / 2, 13, W.Regular, empty ? Theme.Mute : Theme.Text, -1, false, r.Width - 24);
+            On(r, id, delegate { Edit(R(r.X + 12, r.Y, r.Width - 24, r.Height), value, secret, false, done); }, true);
+        }
+
+        void Multi(Painter p, float w)
+        {
+            float y = Header(p, "Multi-stream", T("Send one OBS stream to several platforms. Delay changes apply to all of them, or keep one always live.", "Envoyez un flux OBS vers plusieurs plateformes. Le délai s'applique à toutes, ou gardez-en une toujours en direct."), w);
+            float x = Side + 36, bw = Math.Min(784, w - Side - 72);
+            foreach (DestStatus ds in snap.Destinations)
+            {
+                DestStatus d = ds;
+                RectangleF r = R(x, y, bw, 128);
+                p.Box(r, 12, Color.FromArgb(5, 4, 9), Theme.FieldLine);
+                Mark(p, d.Platform, x + 32, y + 32, 24, d.Enabled ? Theme.Accent : Theme.Dim);
+                p.Text(d.Name, x + 58, y + 32, 15, W.Semi, Theme.Text, -1, false, 150);
+                Pill(p, d, x + 66 + Math.Min(150, p.Measure(d.Name, 15, W.Semi)), y + 32);
+                float rx = x + bw - 22;
+                p.Icon(Icons.Trash, rx, y + 32, 17, hot == "del" + d.Id ? Theme.Red : Theme.Mute, false);
+                On(R(rx - 14, y + 18, 28, 28), "del" + d.Id, delegate
+                {
+                    if (MessageBox.Show(this, T("Remove " + d.Name + " and its saved stream key?", "Supprimer " + d.Name + " et sa clé de stream ?"), "LightDelay", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) == DialogResult.OK)
+                        Change("op", "remove", "id", d.Id);
+                });
+                Switch(p, "en" + d.Id, d.Enabled, rx - 68, y + 32, delegate { Change("op", "edit", "id", d.Id, "enabled", !d.Enabled); });
+                p.Text(T("On", "Activé"), rx - 76, y + 32, 12.5f, W.Semi, Theme.Mute, 1);
+                Switch(p, "dl" + d.Id, d.Delayed, rx - 176, y + 32, delegate { Change("op", "edit", "id", d.Id, "delayed", !d.Delayed); });
+                p.Text(T("Use delay", "Délai"), rx - 184, y + 32, 12.5f, W.Semi, Theme.Mute, 1);
+
+                float fw = (bw - 48) / 2;
+                Field(p, "url" + d.Id, d.Url.Length > 0 ? d.Url : T("Paste the server URL (rtmp:// or rtmps://)", "Collez l'URL du serveur (rtmp:// ou rtmps://)"), d.Url.Length == 0, d.Url, false,
+                    R(x + 18, y + 60, fw, 36), delegate(string s) { if (s.Trim() != d.Url) Change("op", "edit", "id", d.Id, "url", s); });
+                // A saved key is never shown again; leaving the box empty keeps it.
+                Field(p, "key" + d.Id, d.HasKey ? "••••••••••••" : T("Uses the stream key from OBS", "Utilise la clé de stream d'OBS"), !d.HasKey, "", true,
+                    R(x + 30 + fw, y + 60, fw, 36), delegate(string s) { if (s.Trim().Length > 0) Change("op", "edit", "id", d.Id, "key", s); });
+                p.Text(d.Error.Length > 0 ? d.Error : T("Server URL", "URL du serveur"), x + 18, y + 111, 11.5f, W.Regular, d.Error.Length > 0 ? Theme.Red : Theme.Dim, -1, false, fw);
+                p.Text(T("Stream key", "Clé de stream"), x + 30 + fw, y + 111, 11.5f, W.Regular, Theme.Dim);
+                if (d.HasKey)
+                {
+                    string cl = T("Use OBS key instead", "Utiliser la clé d'OBS");
+                    float cwid = p.Measure(cl, 11.5f, W.Semi);
+                    p.Text(cl, x + bw - 18, y + 111, 11.5f, W.Semi, hot == "clr" + d.Id ? Theme.Text : Theme.Accent, 1);
+                    On(R(x + bw - 18 - cwid, y + 101, cwid, 20), "clr" + d.Id, delegate { Change("op", "edit", "id", d.Id, "key", ""); });
+                }
+                y += 140;
+            }
+            p.Text(T("Add a platform", "Ajouter une plateforme"), x, y + 12, 13, W.Semi, Theme.Mute);
+            var names = new string[Destination.Platforms.Length];
+            for (int i = 0; i < names.Length; i++) names[i] = "+ " + Destination.DefaultName(Destination.Platforms[i]);
+            y = Choices(p, "add", Destination.Platforms, names, null, x, y + 28, delegate(string v) { if (Change("op", "add", "platform", v)) { Invalidate(); Update(); ScrollTo(99999); } });
+            contentBottom = y + scroll;
+        }
+
+        string Base { get { return "http://127.0.0.1:" + engine.Cfg.HttpPort; } }
+
+        void OverlayPage(Painter p, float w)
+        {
+            float x = Side + 36;
+            float y = Header(p, "Overlay", T("Show the current delay on stream, and control LightDelay from inside OBS.", "Affichez le délai à l'écran et contrôlez LightDelay depuis OBS."), w);
+            y = Copyable(p, "ovurl", T("Overlay: add as a Browser Source, 1920 x 1080", "Overlay : à ajouter comme source navigateur, 1920 x 1080"), Base + "/overlay" + (cfg.Lang == "fr" ? "?lang=fr" : ""), y, w);
+            y = Copyable(p, "dockurl", T("Control panel: add in OBS under Docks > Custom Browser Docks", "Panneau de contrôle : dans OBS, Docks > Docks navigateur personnalisés"), Base + "/", y, w) + 8;
+            Section(p, T("Theme", "Thème"), y + 8);
+            y = Choices(p, "th", Config.Themes, new[] { T("Dark", "Sombre"), T("White", "Blanc"), T("Purple", "Violet") }, cfg.OverlayTheme, x, y + 26, delegate(string v) { Set("overlayTheme", v); }) + 24;
+            Section(p, T("Position", "Position"), y + 8);
+            y = Choices(p, "ps", Config.Positions, new[] { T("Top left", "Haut gauche"), T("Top right", "Haut droite"), T("Bottom left", "Bas gauche"), T("Bottom right", "Bas droite") }, cfg.OverlayPosition, x, y + 26, delegate(string v) { Set("overlayPosition", v); }) + 28;
+            y = Option(p, "sl", T("Keep the badge visible while live", "Garder le badge visible en direct"), T("When off, the badge only appears while a delay is on.", "Sinon, le badge n'apparaît que lorsqu'un délai est actif."), cfg.OverlayShowLive, y, w, delegate { Set("overlayShowLive", !cfg.OverlayShowLive); });
+            y = Option(p, "pp", T("Show a popup when the delay changes", "Afficher une notification quand le délai change"), T("Tells viewers why the stream jumps.", "Explique aux spectateurs pourquoi le flux saute."), cfg.OverlayPopup, y, w, delegate { Set("overlayPopup", !cfg.OverlayPopup); });
+            contentBottom = y + scroll;
+        }
+
+        void DeckPage(Painter p, float w)
+        {
+            float y = Header(p, "Stream Deck", T("Add a System > Open action in Stream Deck and paste one of these. Copying includes the full path. No plugin needed.", "Ajoutez une action Système > Ouvrir dans Stream Deck et collez une de ces commandes. La copie inclut le chemin complet. Sans plugin."), w);
+            string exe = "\"" + Assembly.GetExecutingAssembly().Location + "\" ";
+            y = Copyable(p, "d1", T("Toggle delay", "Activer / désactiver le délai"), exe + "toggle", y, w, "LightDelay.exe toggle");
+            y = Copyable(p, "d2", T("Back to live", "Retour au direct"), exe + "live", y, w, "LightDelay.exe live");
+            y = Copyable(p, "d3", T("Set 30 seconds (change the number to taste)", "Régler 30 secondes (changez le nombre)"), exe + "set 30", y, w, "LightDelay.exe set 30");
+            y = Copyable(p, "d4", T("Add 5 seconds", "Ajouter 5 secondes"), exe + "add 5", y, w, "LightDelay.exe add 5") + 10;
+            y = HotkeyOption(p, y, w);
+            contentBottom = y + scroll;
+        }
+
+        float HotkeyOption(Painter p, float y, float w)
+        {
+            return Option(p, "hk", T("Global hotkeys", "Raccourcis globaux"), hotkeyFailed ? T("Another program already uses one of these shortcuts.", "Un autre programme utilise déjà un de ces raccourcis.") : T("Ctrl+Alt+D toggles the delay, Ctrl+Alt+L goes back to live.", "Ctrl+Alt+D active ou désactive le délai, Ctrl+Alt+L revient au direct."), cfg.Hotkeys, y, w, delegate { Set("hotkeys", !cfg.Hotkeys); ApplyHotkeys(); });
+        }
+
+        void SetupPage(Painter p, float w)
+        {
+            float x = Side + 36, pw = Math.Min(760, w - Side - 72);
+            float y = Header(p, T("Setup", "Installation"), T("You only do this once.", "À faire une seule fois."), w);
+            Section(p, T("1. Point OBS at LightDelay", "1. Dirigez OBS vers LightDelay"), y);
+            y = p.Para(T("In OBS open Settings > Stream, set Service to Custom, and paste this server. Keep your platform's stream key in the Stream Key box.", "Dans OBS, ouvrez Paramètres > Flux, choisissez Personnalisé et collez ce serveur. Gardez la clé de stream de votre plateforme."), x, y + 16, pw, 13.5f, Theme.Mute) + 6;
+            y = Copyable(p, "srv", T("Server", "Serveur"), "rtmp://127.0.0.1:" + cfg.RtmpPort + "/live", y, w) + 12;
+            Section(p, T("2. Choose where it goes", "2. Choisissez la destination"), y);
+            y = p.Para(T("Twitch is on by default and uses the key from OBS. For other platforms open Multi-stream and paste their server URL and key.", "Twitch est activé par défaut avec la clé d'OBS. Pour les autres plateformes, ouvrez Multi-stream et collez leur URL et leur clé."), x, y + 16, pw, 13.5f, Theme.Mute) + 22;
+            Section(p, T("3. Set a keyframe interval of 2 seconds", "3. Réglez l'intervalle d'images clés à 2 secondes"), y);
+            y = p.Para(T("In OBS under Settings > Output. LightDelay switches on keyframes, so this is the longest you wait for a change.", "Dans OBS, Paramètres > Sortie. LightDelay bascule sur les images clés : c'est donc l'attente maximale."), x, y + 16, pw, 13.5f, Theme.Mute) + 22;
+            Section(p, T("4. Go live as usual", "4. Lancez le direct comme d'habitude"), y);
+            y = p.Para(T("Keep LightDelay open while you stream. When you turn a delay on, viewers see the last seconds again. When you turn it off, they skip ahead to live.", "Laissez LightDelay ouvert pendant le direct. À l'activation, les spectateurs revoient les dernières secondes. À la désactivation, ils reviennent au direct."), x, y + 16, pw, 13.5f, Theme.Mute);
+            contentBottom = y + scroll;
+        }
+
+        void HelpPage(Painter p, float w)
+        {
+            float y = Header(p, T("Help", "Aide"), T("Short answers to the usual questions.", "Réponses courtes aux questions fréquentes."), w);
+            y = Faq(p, y, w, T("What is the difference between the two modes?", "Quelle est la différence entre les deux modes ?"), T("Instant mode always keeps the last seconds ready, so a delay starts right away. Overlay mode only starts buffering when you ask, so it uses less memory but you stay live until the buffer is full.", "Le mode instantané garde toujours les dernières secondes prêtes : le délai démarre aussitôt. Le mode overlay ne met en tampon qu'à la demande : moins de mémoire, mais vous restez en direct le temps du remplissage."));
+            y = Faq(p, y, w, T("Can I start a stream with the delay already on?", "Puis-je démarrer avec le délai déjà actif ?"), T("Yes. Set the delay before you press Start Streaming in OBS. Your channel goes live once the delay has passed, so nothing is shown early.", "Oui. Réglez le délai avant de lancer le direct dans OBS. Votre chaîne passe en ligne une fois le délai écoulé."));
+            y = Faq(p, y, w, T("What happens when I stop streaming?", "Que se passe-t-il à l'arrêt du direct ?"), T("The delayed part still plays out for viewers, then the stream ends. Go back to live first to end right away.", "La partie différée est diffusée jusqu'au bout, puis le direct s'arrête. Revenez au direct d'abord pour terminer tout de suite."));
+            y = Faq(p, y, w, T("Where are my stream keys?", "Où sont mes clés de stream ?"), T("On this PC only, encrypted for your Windows account. They are sent only to the platform they belong to.", "Uniquement sur ce PC, chiffrées pour votre compte Windows. Elles ne sont envoyées qu'à leur plateforme."));
+            y = Choices(p, "gh", new[] { App.Repo }, new[] { T("Open on GitHub", "Ouvrir sur GitHub") }, null, Side + 36, y + 4, delegate(string u) { Process.Start(u); });
+            contentBottom = y + scroll;
+        }
+
+        float Faq(Painter p, float y, float w, string q, string a)
+        {
+            Section(p, q, y + 8);
+            return p.Para(a, Side + 36, y + 24, Math.Min(760, w - Side - 72), 13.5f, Theme.Mute) + 22;
+        }
+
+        float Number(Painter p, string key, string label, string sub, int value, float y, float w)
+        {
+            float x = Side + 36, bw = Math.Min(784, w - Side - 72);
+            p.Text(label, x, y + 11, 14, W.Semi, Theme.Text);
+            p.Text(sub, x, y + 31, 12.5f, W.Regular, Theme.Mute, -1, false, bw - 120);
+            Field(p, key, value.ToString(), false, value.ToString(), false, R(x + bw - 90, y + 2, 90, 36), delegate(string s)
+            {
+                int v;
+                if (!int.TryParse(s, out v)) Toast(T("Enter a number.", "Entrez un nombre."));
+                else if (v != value) Set(key, v);
+            });
+            return y + 58;
+        }
+
+        void SettingsPage(Painter p, float w)
+        {
+            float y = Header(p, T("Settings", "Paramètres"), T("Changes are saved right away.", "Les modifications sont enregistrées immédiatement."), w);
+            string restart = T("Applies after LightDelay restarts.", "S'applique après redémarrage de LightDelay.");
+            y = Number(p, "bufferSeconds", T("Instant buffer, in seconds", "Tampon instantané, en secondes"), T("The longest delay you can switch on without waiting (5 to 600).", "Le délai maximal disponible sans attente (5 à 600)."), cfg.BufferSeconds, y, w);
+            y = HotkeyOption(p, y, w);
+            y = Option(p, "ct", T("Keep running when the window is closed", "Continuer quand la fenêtre est fermée"), T("LightDelay stays in the notification area.", "LightDelay reste dans la zone de notification."), cfg.CloseToTray, y, w, delegate { Set("closeToTray", !cfg.CloseToTray); });
+            y = Number(p, "rtmpPort", T("RTMP port", "Port RTMP"), restart, cfg.RtmpPort, y, w);
+            y = Number(p, "httpPort", T("Control port, for the overlay, dock and CLI", "Port de contrôle, pour l'overlay, le dock et la CLI"), restart, cfg.HttpPort, y, w) + 8;
+            using (Process me = Process.GetCurrentProcess())
+                p.Text("LightDelay " + App.Version + "   ·   " + T("Memory ", "Mémoire ") + me.PrivateMemorySize64 / 1048576 + " MB   ·   " + T("CPU time ", "Temps CPU ") + me.TotalProcessorTime.TotalSeconds.ToString("0.0") + " s", Side + 36, y + 8, 12.5f, W.Regular, Theme.Dim);
+            contentBottom = y + 20 + scroll;
+        }
+
+        protected override void Dispose(bool d)
+        {
+            if (d) { tick.Dispose(); if (backdrop != null) backdrop.Dispose(); }
+            base.Dispose(d);
+        }
+    }
+}

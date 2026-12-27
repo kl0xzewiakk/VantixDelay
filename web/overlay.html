@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>LightDelay overlay</title>
+<style>
+:root{--bg:#0b0912;--fg:#f4f2fb;--mut:#a9a3bf;--line:#2e2747;--acc:#9681e8}
+[data-theme=white]{--bg:#fff;--fg:#15121f;--mut:#605a73;--line:#dcd8ea;--acc:#5e3ed3}
+[data-theme=purple]{--bg:#5e3ed3;--fg:#fff;--mut:#ddd5ff;--line:#7f63e4;--acc:#fff}
+html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-family:"Segoe UI Variable Text","Segoe UI",sans-serif}
+#w{position:fixed;display:flex;flex-direction:column;gap:14px;margin:36px}
+[data-pos^=top] #w{top:0}[data-pos^=bottom] #w{bottom:0;flex-direction:column-reverse}
+[data-pos$=left] #w{left:0;align-items:flex-start}[data-pos$=right] #w{right:0;align-items:flex-end}
+.box{background:var(--bg);color:var(--fg);border:1px solid var(--line);transition:opacity .25s}
+.box[hidden]{display:block;opacity:0}
+#badge{border-radius:99px;padding:10px 20px;font-size:22px;font-weight:600}
+#badge i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:11px;background:var(--acc)}
+#badge.live i{background:#3fcf8e}[data-theme=purple] #badge.live i{background:#8dffce}
+#pop{border-radius:14px;padding:18px 24px;min-width:300px}
+#pop b{display:block;font-size:24px}#pop span{color:var(--mut);font-size:18px}
+</style></head><body>
+<div id="w"><div id="badge" class="box" hidden><i></i><span id="t"></span></div>
+<div id="pop" class="box" hidden><b id="p1"></b><span id="p2"></span></div></div>
+<script>
+const $=i=>document.getElementById(i),fr=new URLSearchParams(location.search).get('lang')==='fr';
+let last=null,flash=0;
+function draw(s){
+  document.documentElement.dataset.theme=s.overlay.theme;document.documentElement.dataset.pos=s.overlay.position;
+  const on=s.state!=='offline',live=s.current===0;
+  $('badge').hidden=!on||(live&&!s.overlay.showLive);
+  $('badge').className='box'+(live?' live':'');
+  $('t').textContent=live?(fr?'En direct':'Live'):(fr?'Délai ':'Delay ')+s.current+'s';
+  if(last&&last.state!=='offline'&&on&&last.current!==s.current)flash=Date.now()+4000;
+  last=s;
+  let a='',b='';
+  if(s.state==='buffering'){a=fr?'Ajout du délai':'Adding delay';b=s.target+'s '+(fr?'dans ':'in ')+s.remaining+'s'}
+  else if(on&&Date.now()<flash){a=live?(fr?'Retour au direct':'Back to live'):(fr?'Délai actif':'Delay is on');b=live?(fr?'Aucun délai':'No delay'):s.current+(fr?' secondes':' seconds')}
+  $('pop').hidden=!s.overlay.popup||!a;if(a){$('p1').textContent=a;$('p2').textContent=b}
+}
+const es=new EventSource('/api/events');
+es.onmessage=e=>draw(JSON.parse(e.data));
+es.onerror=()=>{$('badge').hidden=$('pop').hidden=true;last=null};
+</script></body></html>

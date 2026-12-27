@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>LightDelay</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#030304;color:#ece9f7;font:14px "Segoe UI Variable Text","Segoe UI",sans-serif;padding:14px;text-align:center}
+#st{display:inline-block;border:1px solid #2f2847;border-radius:99px;padding:5px 13px;font-size:12px;font-weight:600;color:#a99bf0;background:#120e20}
+#st.live{color:#5fd6a0;border-color:#1c4a37;background:#08160f}#st.offline{color:#9a96a8;border-color:#26242e;background:#0a0a0e}
+#n{font:700 68px/1.05 "Segoe UI Variable Display","Segoe UI";margin:10px 0 2px;background:linear-gradient(#e6defe,#8468dc);-webkit-background-clip:text;color:transparent}
+#n small{font-size:22px}
+#h{color:#9a96a8;min-height:20px;font-size:13px;margin-bottom:10px}
+.g{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:8px}
+button,input{font:inherit;color:inherit;background:#08070d;border:1px solid #26242e;border-radius:9px;padding:10px 4px;min-width:0}
+button{cursor:pointer;font-weight:600}button:hover{border-color:#5e3ed3}
+button:focus-visible,input:focus-visible{outline:2px solid #9681e8;outline-offset:1px}
+button.on{background:#3b326a;border-color:#5a4c9e}
+.r{display:grid;grid-template-columns:1fr 1.4fr;gap:6px}input{text-align:center}
+#go{background:linear-gradient(#9681e8,#6f58c4);border-color:#8d78e0;color:#fff}
+</style></head><body>
+<div id="st" class="offline">OFFLINE</div><div id="n">0<small>s</small></div><div id="h" role="status"></div>
+<div class="g"><button data-s="0">Live</button><button data-s="15">15s</button><button data-s="30">30s</button><button data-s="60">60s</button></div>
+<form class="r"><input id="v" type="number" min="0" max="600" value="30" aria-label="Delay in seconds"><button id="go">Enable Delay</button></form>
+<script>
+const $=i=>document.getElementById(i);let s=null,init=false;
+const post=(p,b)=>fetch('/api/'+p,{method:'POST',body:b?JSON.stringify(b):''}).then(async r=>{const j=await r.json();if(!r.ok)$('h').textContent=j.error;else draw(j)}).catch(()=>{$('h').textContent='LightDelay is not running'});
+function draw(x){s=x;$('st').className=x.state;$('st').textContent=x.state.toUpperCase();$('n').firstChild.data=x.current;
+ if(!init){$('v').value=x.lastDelay;init=true}
+ $('h').textContent=x.error||(x.state==='offline'?'Waiting for OBS':x.state==='buffering'?x.target+'s in '+x.remaining+'s':x.state==='switching'?'Switching at the next keyframe':'');
+ document.querySelectorAll('[data-s]').forEach(b=>b.classList.toggle('on',+b.dataset.s===x.target));
+ $('go').textContent=x.target>0?'Disable Delay':'Enable Delay'}
+document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>post('delay',{seconds:+b.dataset.s}));
+$('v').onchange=()=>{if(s&&s.target>0)post('delay',{seconds:+$('v').value})};
+document.forms[0].onsubmit=e=>{e.preventDefault();s&&s.target>0?post('live'):post('delay',{seconds:+$('v').value})};
+const es=new EventSource('/api/events');es.onmessage=e=>draw(JSON.parse(e.data));
+es.onerror=()=>{$('st').className='offline';$('st').textContent='NOT RUNNING'};
+</script></body></html>

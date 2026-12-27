@@ -1,0 +1,74 @@
+# LightDelay
+
+Add, change or remove stream delay while you are live, without restarting OBS. LightDelay is a small Windows app with a full command line.
+
+![LightDelay dashboard](docs/dashboard.png)
+
+- **Instant:** a delay is on, or off, at the next keyframe. The stream never disconnects.
+- **Several platforms at once:** Twitch, YouTube, Kick, TikTok or any RTMP/RTMPS server. Keep some always live if you like.
+- **OBS overlay and dock**, Stream Deck commands and global hotkeys.
+- **Private:** it only listens on your own PC. There is no account and no telemetry, and saved stream keys are encrypted for your Windows user.
+
+## Resource use
+
+Measured in two runs with the window open and a 6 Mbps, 60 fps stream, on a 12-thread PC with 16 GB of RAM:
+
+| | CPU | Memory (working set) |
+|---|---|---|
+| Idle | 0.00–0.04% | 40 MB (0.24%) |
+| Live, 60 s buffer filling | 0.04–0.09% | 62 MB (0.38%) |
+| 30 s delay | 0.01–0.02% | 78–91 MB (0.48–0.56%) |
+
+Sending video always takes a little CPU, so it is close to zero while streaming, not exactly zero. The buffer uses about 32 MB of RAM at most; longer delays continue in a file in `%APPDATA%\LightDelay` that is deleted when the stream ends. Run `node tests/measure.js` to measure your own PC.
+
+## Install
+
+1. Download the zip from [Releases](https://github.com/kl0xzewiakk/LightDelay/releases) and extract it to a permanent folder.
+2. Open `LightDelay.exe`. It needs 64-bit Windows 10 or 11 and nothing else.
+
+The app is not code-signed, so Windows may show a SmartScreen warning the first time.
+
+## Set up OBS
+
+1. **Settings > Stream:** choose *Custom*, and set the server to `rtmp://127.0.0.1:1935/live`. Keep your Twitch stream key in the Stream Key box.
+2. **Settings > Output:** set the keyframe interval to 2 s. That is the longest you wait for a change.
+3. For other platforms, open **Multi-stream** in LightDelay and paste their server URL and key.
+4. Optional: add `http://127.0.0.1:7788/overlay` as a 1920x1080 Browser Source, and `http://127.0.0.1:7788/` as a Custom Browser Dock.
+
+When a delay turns on, viewers see the last seconds again. When it turns off, they skip ahead to live. If you set a delay before going live, your channel starts that much later, so nothing is shown early.
+
+## Command line
+
+`ldelay.exe` controls the running app. Add its folder to your PATH to use it anywhere.
+
+```
+ldelay start                 open the app (or: ldelay run, without a window)
+ldelay set 30                30 seconds of delay
+ldelay toggle                switch between live and the last delay
+ldelay live                  back to live
+ldelay status --json         state for scripts
+ldelay watch                 print every change
+ldelay mode instant|overlay
+ldelay dest add kick --url rtmps://... --key-prompt
+ldelay --help                everything else
+```
+
+For Stream Deck, use `LightDelay.exe toggle` in a *System > Open* action: same commands, no console window.
+
+## Build and test
+
+```
+powershell -ExecutionPolicy Bypass -File build.ps1
+node tests/e2e.js
+```
+
+The build uses the C# compiler that ships with Windows. The tests need Node.js.
+
+## Limits
+
+- Tested against simulated OBS and platform servers. Try a test stream before you rely on it.
+- One video track per stream. Twitch Enhanced Broadcasting is not supported.
+
+LightDelay is an independent project, inspired by InstantDelay. It is not affiliated with InstantDelay, Twitch, YouTube, Kick, TikTok or OBS.
+
+[MIT licence](LICENSE)
