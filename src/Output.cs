@@ -62,7 +62,8 @@ namespace VantixDelay
             if (Target == ms) return;
             Target = ms;
             if (!started) Applied = ms;
-            requestedAt = Clock.Now;
+            requestedAt = Clock.Now + 150; // time to see the join coming and stop at the right frame
+
             scan = buf.First;
             switchIndex = -1;
             wake.Set();
@@ -369,10 +370,24 @@ namespace VantixDelay
                                 if (join || ts >= at - step / 2)
                                 {
                                     // Join here. If the old position already went past this moment, continue right after it.
-                                    slip = lastVideo < 0 ? 0 : (long)Math.Ceiling(Math.Max(0, Math.Max(lastVideo + step - at, lastShown + step - at - k.Cts)));
-                                    if (slip < step / 2) slip = 0;
+                                    long late = lastVideo < 0 ? 0 : (long)Math.Ceiling(Math.Max(0, Math.Max(lastVideo + step - at, lastShown + step - at - k.Cts)));
+                                    if (late < step / 2) late = 0;
+                                    soundStep = buf.Spacing(8, switchIndex, 21.333);
+                                    joinSound = lastSound >= 0;
+                                    // The picture resumes a little later then, so let the old sound play on until it does.
+                                    for (long i = cursor; late > 0 && late < 1000 && i < buf.Next; i++)
+                                    {
+                                        Entry a = buf[i];
+                                        if (a.Type != 8) continue;
+                                        long p = a.Ts + Applied - baseTs, t = p + Ease(slip, p - joinedAt) + Ease(soundShift, p - joinedAt);
+                                        if (t > at + late - soundStep / 2) break;
+                                        if (t <= lastSound) continue;
+                                        lastSound = t;
+                                        RtmpConn.Frame(o, 4, 8, t, sid, buf.Payload(a, cache), a.Off, a.Len, RtmpConn.OutChunk);
+                                    }
+                                    slip = late;
                                     joinedAt = at;
-                                    soundShift = 0; soundStep = buf.Spacing(8, switchIndex, 21.333); joinSound = lastSound >= 0;
+                                    soundShift = 0;
                                     cursor = switchIndex; Applied = Target; switchIndex = -1;
                                     switched = true; join = dropVideo = false;
                                     continue;

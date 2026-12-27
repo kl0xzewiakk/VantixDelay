@@ -4,7 +4,7 @@
 const fs = require('fs'), path = require('path'), { spawn } = require('child_process'), fakes = require('./fakes');
 const exe = path.join(process.env.VANTIXDELAY_DIST || path.join(__dirname, '..', 'dist'), 'vdelay.exe'), sleep = ms => new Promise(r => setTimeout(r, ms));
 const work = path.join(__dirname, '..', '.test-work'); fs.mkdirSync(work, { recursive: true });
-const base = +process.argv[2] || 0;
+const base = +process.argv[2] || 0, rough = +process.argv[3] || 60; // ports to add, and the worst arrival delay in ms
 
 async function run(id, jitter, bframes, steps) {
   const RTMP = 19500 + base + id, HTTP = 17900 + base + id, PORT = 19600 + base + id, home = fs.mkdtempSync(path.join(work, 'stab-'));
@@ -36,7 +36,7 @@ async function run(id, jitter, bframes, steps) {
   r.burst = +(max / (all / (v[v.length - 1].at - v[0].at) * 500)).toFixed(2); r.avOff = Math.round(r.avOff); r.stall = o.stall;
   return r;
 }
-Promise.all([run(0, 0, false, [3, 0, 4, 0, 5]), run(1, 0, true, [4, 6, 2, 0, 4]), run(2, 60, true, [3, 0, 4, 0, 5]), run(3, 60, false, [4, 6, 2, 0, 4])]).then(r => {
+Promise.all([run(0, 0, false, [3, 0, 4, 0, 5]), run(1, 0, true, [4, 6, 2, 0, 4]), run(2, rough, true, [3, 0, 4, 0, 5]), run(3, rough, false, [4, 6, 2, 0, 4])]).then(r => {
   console.table(r);
   const bad = r.filter(x => x.connects !== 1 || x.cuts !== 5 || x.videoSame || x.shownSame || x.audioSame || x.broken || x.videoGap > 70 || x.shownGap > 70 || x.audioGap > 45 || x.avOff > 40);
   console.log(bad.length ? 'FAIL' : 'all passed'); process.exit(bad.length ? 1 : 0);
