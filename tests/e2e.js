@@ -47,11 +47,17 @@ test(1, 'bad input is refused', async () => {
   assert.equal((await cli(['set', '601'])).code, 1); assert.equal((await cli(['set', '-5'])).code, 1); assert.equal((await cli(['set', 'abc'])).code, 1); assert.equal((await cli(['nope'])).code, 2); assert.equal((await cli(['dest', 'edit', 'twitch', '--url', 'http://x/y'])).code, 1);
   assert.equal((await cli(['dest', 'edit', 'twitch', '--url', `rtmp://127.0.0.1:${RTMP}/live`])).code, 1, 'loop to itself'); assert.equal((await cli(['dest', 'enable', 'missing'])).code, 1);
 });
+const overlay = async () => (await status()).overlay.preview;
+test(1, 'the overlay sample shows without a stream', async () => {
+  await start(); assert.equal(await overlay(), ''); for (const s of ['live', 'adding', 'delayed']) { assert.equal((await cli(['preview', s])).code, 0); assert.equal(await overlay(), s); } assert.equal((await status()).state, 'offline');
+  await cli(['preview', 'off']); assert.equal(await overlay(), ''); assert.equal((await cli(['preview', 'nope'])).code, 1); await cli(['preview', 'delayed']);
+});
 test(0, 'passes the stream through live to every destination', async () => {
-  A = platform(PA); B = platform(PB); await start(); const o = global.o = await obs(); await sleep(3000);
+  A = platform(PA); B = platform(PB); if (!daemon) await start(); const o = global.o = await obs(); await sleep(3000);
   assert.deepEqual(A.keys, ['obs-key']); assert.deepEqual(B.keys, ['secret-yt']); near(lag(o, A), 0, 0.15, 'live lag'); assert.deepEqual(A.headers.slice(0, 3).sort(), [18, 8, 9].sort()); assert.equal(A.pong, 9); assert.equal((await status()).state, 'live');
   assert.equal((await obs()).rejected, true, 'second publisher');
 });
+test(1, 'the overlay sample ends when a stream starts', async () => { assert.equal(await overlay(), ''); assert.equal((await cli(['preview', 'live'])).code, 1); assert.equal(await overlay(), ''); });
 test(1, 'instant mode: delay is on within one keyframe', async () => {
   await sleep(4000); await cli(['set', '4']); await sleep(1500);
   near(lag(o, A), 4, 0.15, 'delayed lag'); near(lag(o, B), 0, 0.15, 'always-live destination'); const s = (await status()); assert.equal(s.state, 'delayed'); assert.equal(s.current, 4);

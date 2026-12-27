@@ -114,6 +114,8 @@ Settings
   mode instant|overlay     instant buffers all the time, overlay only on demand
   lag <seconds>            Your normal stream lag (0-60). Delays then mean the total viewers see
   buffer <seconds>         Delay available right away in instant mode (5-600)
+  preview live|adding|delayed|off
+                           Show a sample on the overlay in OBS while no stream runs
   config                   Show settings
   config <name> <value>    Change one, for example: config rtmpPort 1936
 
@@ -187,6 +189,12 @@ Exit codes: 0 ok, 1 invalid request, 2 bad usage, 3 not running
                 case "mode": Max(a, 2); return Change("mode", Arg(a, 1, "mode (instant or overlay)").ToLowerInvariant());
                 case "lag": Max(a, 2); return Change("streamLag", (double)Seconds(Arg(a, 1, "number of seconds")));
                 case "buffer": Max(a, 2); return Change("bufferSeconds", (double)Seconds(Arg(a, 1, "number of seconds")));
+                case "preview":
+                    Max(a, 2);
+                    var pv = new Dictionary<string, object>(); pv["state"] = Arg(a, 1, "preview (live, adding, delayed or off)").ToLowerInvariant();
+                    Call("POST", "/api/preview", Json.Write(pv));
+                    if (!json) Out.WriteLine("Overlay preview: " + pv["state"]);
+                    return 0;
                 case "config": return ConfigCmd(a);
                 case "dest": case "destination": return Dest(a);
                 case "start": Max(a, 1); return Start();

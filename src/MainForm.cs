@@ -926,7 +926,7 @@ namespace VantixDelay
             y = Toggle(p, "overlayMotion", T("Soft motion", "Animations douces"), cfg.OverlayMotion, true, rx, y, rw) + 18;
 
             float sw = rw - 24, sh = sw * 9 / 16;
-            p.Box(R(rx, y, rw, sh + 56), 10, Theme.Field, Theme.Select);
+            p.Box(R(rx, y, rw, sh + 92), 10, Theme.Field, Theme.Select);
             p.Text(T("PREVIEW", "APERÇU"), rx + 14, y + 22, 11.5f, W.Bold, Theme.Accent);
             string[] states = { "live", "adding", "delayed" }, tabs = { T("Live", "Direct"), T("Adding Delay", "Ajout"), T("Delayed", "Différé") };
             float tx = rx + rw - 12;
@@ -937,12 +937,15 @@ namespace VantixDelay
                 tx -= cw;
                 if (preview == v) p.Box(R(tx, y + 10, cw, 24), 12, Color.FromArgb(38, 36, 46), Theme.FieldLine);
                 p.Text(tabs[i], tx + cw / 2, y + 22, 11.5f, W.Semi, preview == v || hot == "pv" + v ? Theme.Text : Theme.Mute, 0);
-                On(R(tx, y + 10, cw, 24), "pv" + v, delegate { preview = v; Invalidate(); });
+                On(R(tx, y + 10, cw, 24), "pv" + v, delegate { preview = v; if (snap.Preview.Length > 0) InObs(v); Invalidate(); });
             }
             RectangleF s = R(rx + 12, y + 44, sw, sh);
             p.Box(s, 8, Color.FromArgb(20, 21, 26), Theme.FieldLine);
             PreviewOverlay(p, s);
-            y += sh + 56;
+            bool idle = snap.State == "offline";
+            p.Text(idle ? T("Show in OBS without a stream", "Afficher dans OBS sans direct") : T("Show in OBS: off while streaming", "Afficher dans OBS : inactif en direct"), rx + 14, s.Bottom + 24, 13, W.Semi, idle ? Theme.Text : Theme.Dim, -1, false, rw - 78);
+            Switch(p, "pvobs", snap.Preview.Length > 0, rx + rw - 54, s.Bottom + 24, delegate { InObs(snap.Preview.Length > 0 ? "" : preview); });
+            y += sh + 92;
 
             y = Math.Max(left, y) + 6;
             y = Copyable(p, "ovurl", T("Overlay URL: add it in OBS as a Browser Source, 1920 x 1080", "URL de l'overlay : à ajouter dans OBS comme source navigateur, 1920 x 1080"), Base + "/overlay", y, w);
@@ -956,6 +959,8 @@ namespace VantixDelay
             Switch(p, key, on, x + w - 54, y + 14, delegate { Set(key, inverted ? on : !on); });
             return y + 29;
         }
+
+        void InObs(string state) { try { engine.SetPreview(state); } catch (ArgumentException) { Toast(T("The preview only works while no stream is running.", "L'aperçu ne fonctionne que sans direct en cours.")); } }
 
         void PreviewOverlay(Painter p, RectangleF s)
         {

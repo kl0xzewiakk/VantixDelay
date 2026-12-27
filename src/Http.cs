@@ -140,6 +140,7 @@ namespace VantixDelay
                     case "/api/adjust": engine.Adjust(Config.Clamp(Json.Int(d, "by", 0), -Config.MaxDelay, Config.MaxDelay)); break;
                     case "/api/toggle": engine.Toggle(); break;
                     case "/api/live": engine.SetDelay(0); break;
+                    case "/api/preview": engine.SetPreview(Json.Str(d, "state", "?")); break;
                     case "/api/config": engine.Apply(d); break;
                     case "/api/show": after = OnShow; break;
                     case "/api/quit": after = OnQuit; break;

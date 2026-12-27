@@ -58,7 +58,7 @@ Sending video always takes a little CPU, so it is close to zero while streaming,
 2. **Your Twitch key:** paste it in VantixDelay under **Setup**. (Putting it straight in the Stream Key box in OBS also works.)
 3. **Settings > Output:** set the keyframe interval to 2 s. That is the longest you wait for a change.
 4. For other platforms, open **Multi-stream** in VantixDelay and paste their server URL and key.
-5. Optional: add `http://127.0.0.1:7788/overlay` as a 1920x1080 Browser Source, and `http://127.0.0.1:7788/` as a Custom Browser Dock.
+5. Optional: add `http://127.0.0.1:7788/overlay` as a 1920x1080 Browser Source, and `http://127.0.0.1:7788/` as a Custom Browser Dock. To place the overlay before you go live, turn on **Overlay > Show in OBS without a stream**.
 
 When a delay turns on, viewers see the last seconds again. When it turns off, they skip ahead to live. If you set a delay before going live, your channel starts that much later, so nothing is shown early.
 

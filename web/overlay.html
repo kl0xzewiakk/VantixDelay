@@ -30,6 +30,8 @@ const ACC={red:'#dc524e',orange:'#e97b34',yellow:'#e2b541',lime:'#93c941',green:
 const SIZE={s:.26,m:.32,l:.42,xl:.56};
 let last=null,flash=0,timer=0,kind='';
 function draw(s){
+  const pv=s.state==='offline'&&s.overlay.preview;
+  if(pv)s={...s,sample:true,state:pv==='adding'?'buffering':pv,target:s.lastDelay,current:pv==='delayed'?s.lastDelay:0,remaining:12};
   const o=s.overlay,fr=(q||o.lang)==='fr',on=s.state!=='offline',live=s.current===0,add=s.state==='buffering';
   const light=o.theme==='light'||o.theme==='light-glass',st=document.documentElement.style,b=document.body,pill=$('pill'),inn=$('in');
   let acc=ACC[o.accent]||ACC.violet;if(light&&o.accent==='white')acc='#18181b';if(live&&o.liveGreen)acc='#22b573';
@@ -38,7 +40,7 @@ function draw(s){
   const [v,h]=o.position.split('-');
   $('at').style.alignItems=v==='top'?'flex-start':'flex-end';$('at').style.justifyContent=h==='left'?'flex-start':h==='right'?'flex-end':'center';
   pill.style.zoom=SIZE[o.badgeSize];
-  if(last&&last.state!=='offline'&&on&&last.current!==s.current)flash=Date.now()+3000;
+  if(last&&last.state!=='offline'&&on&&!last.sample===!s.sample&&last.current!==s.current)flash=Date.now()+3000;
   last=s;
   const say=o.popup&&(add||Date.now()<flash),show=on&&(say||o.badge&&(!live||o.showLive));
   if(show){

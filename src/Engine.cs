@@ -34,7 +34,7 @@ namespace VantixDelay
 
     sealed class Snapshot
     {
-        public string State, Mode, Error;
+        public string State, Mode, Error, Preview;
         public bool Streaming;
         public int Target, Current, Remaining, LastDelay, BufferSeconds, Buffered, StreamLag;
         public long Uptime, BytesIn, BytesOut;
@@ -63,7 +63,7 @@ namespace VantixDelay
             ov["showLive"] = c.OverlayShowLive; ov["popup"] = c.OverlayPopup;
             ov["badge"] = c.OverlayBadge; ov["icon"] = c.OverlayIcon; ov["iconMinimal"] = c.OverlayIconMinimal; ov["iconMatch"] = c.OverlayIconMatch;
             ov["liveGreen"] = c.OverlayLiveGreen; ov["motion"] = c.OverlayMotion; ov["badgeSize"] = c.OverlayBadgeSize;
-            ov["accent"] = c.OverlayAccent; ov["radius"] = c.OverlayRadius; ov["lang"] = c.Lang;
+            ov["accent"] = c.OverlayAccent; ov["radius"] = c.OverlayRadius; ov["lang"] = c.Lang; ov["preview"] = Preview;
             d["overlay"] = ov;
             return d;
         }
@@ -77,6 +77,7 @@ namespace VantixDelay
         public long BytesOut;
         long bytesIn;
         int target;
+        string preview = ""; // sample shown on the overlay while no stream runs: live, adding, delayed or nothing
         bool updating;
         long idleSince = -3600000;
         Session cur;
@@ -193,6 +194,7 @@ namespace VantixDelay
                 old = cur;
                 if (updating || old != null && !old.Ended) return null;
                 cur = fresh = new Session { Key = key, StartedAt = Clock.Now, Buf = new MediaBuffer(32) };
+                preview = ""; // viewers must never see the sample
                 bytesIn = BytesOut = 0;
                 if (old != null) { foreach (Output o in old.Outputs) o.Stop(); old.Outputs.Clear(); old.Buf.Dispose(); }
                 SyncOutputs();
@@ -331,6 +333,19 @@ namespace VantixDelay
             SetDelay(next);
         }
 
+        /// <summary>Shows a sample on the overlay in OBS while no stream runs. It ends by itself when one starts.</summary>
+        public void SetPreview(string s)
+        {
+            if (s == "off") s = "";
+            if (s != "" && s != "live" && s != "adding" && s != "delayed") throw new ArgumentException("preview must be one of: live, adding, delayed, off.");
+            lock (Gate)
+            {
+                if (s != "" && cur != null) throw new ArgumentException("The preview only works while no stream is running.");
+                preview = s;
+            }
+            RaiseChanged();
+        }
+
         public void Apply(Dictionary<string, object> change)
         {
             lock (Gate)
@@ -385,7 +400,7 @@ namespace VantixDelay
                 Session s = cur;
                 var r = new Snapshot
                 {
-                    Mode = Cfg.Mode, Target = target, LastDelay = Cfg.LastDelay, BufferSeconds = Cfg.BufferSeconds, StreamLag = Cfg.StreamLag,
+                    Preview = preview, Mode = Cfg.Mode, Target = target, LastDelay = Cfg.LastDelay, BufferSeconds = Cfg.BufferSeconds, StreamLag = Cfg.StreamLag,
                     BytesIn = bytesIn, BytesOut = BytesOut, Error = listenError,
                     Streaming = s != null && !s.Ended,
                     State = s == null ? "offline" : target > 0 ? "delayed" : "live"
