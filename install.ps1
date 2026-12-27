@@ -12,8 +12,12 @@
 
     # Updating: never interrupt a stream.
     if (Test-Path $cli) {
+        # Windows PowerShell 5.1 turns redirected error output into an exception under Stop.
+        $ErrorActionPreference = 'Continue'
         $state = & $cli status --json 2>$null
-        if ($LASTEXITCODE -eq 0) {
+        $running = $LASTEXITCODE -eq 0
+        $ErrorActionPreference = 'Stop'
+        if ($running) {
             if (($state | ConvertFrom-Json).state -ne 'offline') { throw 'LightDelay is streaming. Stop the stream in OBS, then run this again.' }
             & $cli stop | Out-Null
             Start-Sleep -Seconds 1
