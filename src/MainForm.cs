@@ -411,6 +411,7 @@ namespace LightDelay
             Nav(p, "overlay", Icons.Monitor, "Overlay", 179);
             Nav(p, "deck", Icons.Deck, "Stream Deck", 224);
             Nav(p, "setup", Icons.Tools, T("Setup", "Installation"), 269);
+            Credit(p, h - 186);
             Nav(p, "help", Icons.Help, T("Help", "Aide"), h - 147);
             using (var b = new LinearGradientBrush(R(12, 0, 180, 1), Color.Transparent, Theme.Select, 0f) { InterpolationColors = new ColorBlend { Colors = new[] { Theme.Sidebar, Color.FromArgb(46, 40, 84), Theme.Sidebar }, Positions = new[] { 0f, .5f, 1f } } })
                 p.G.FillRectangle(b, 13, h - 115, 178, 1);
@@ -422,6 +423,17 @@ namespace LightDelay
         }
 
         const float w0 = 4000;
+
+        void Credit(Painter p, float cy)
+        {
+            string by = T("Designed by ", "Conçu par "), site = "www.vantixfps.pl";
+            float x = 20, sx = x + p.Measure(by, 11.5f, W.Regular), sw = p.Measure(site, 11.5f, W.Semi);
+            bool h = hot == "designer";
+            p.Text(by, x, cy, 11.5f, W.Regular, Theme.Mute);
+            p.Text(site, sx, cy, 11.5f, W.Semi, h ? Theme.Text : Theme.Accent);
+            p.Line(sx, cy + 8, sx + sw, cy + 8, h ? Theme.Text : Theme.Select);
+            On(R(x, cy - 12, sx + sw - x, 24), "designer", delegate { Process.Start(App.Designer); });
+        }
 
         void Lang(Painter p, string l, float x, float h)
         {
@@ -985,11 +997,19 @@ namespace LightDelay
                 s == "installing" ? T("Installing version " + v + "...", "Installation de la version " + v + "...") :
                 s == "failed" ? T("The update did not work. Check your internet connection and try again.", "La mise à jour a échoué. Vérifiez votre connexion et réessayez.") :
                 T("Installed version: ", "Version installée : ") + App.Version;
-            string label = s == "available" ? T("Install " + v, "Installer " + v) : T("Check for updates", "Rechercher");
+            string label = s == "available" ? T("Update to " + v, "Installer la " + v) : T("Check for updates", "Rechercher");
             float cw = p.Measure(label, 13, W.Semi) + 30;
             p.Text(T("Updates", "Mises à jour"), x, y + 11, 14, W.Semi, Theme.Text);
             p.Text(sub, x, y + 31, 12.5f, W.Regular, s == "failed" ? Theme.Red : s == "latest" ? Theme.Green : Theme.Mute, -1, false, bw - cw - 20);
-            Choices(p, "upd", new[] { "" }, new[] { label }, null, x + bw - cw, y + 2, delegate { updater.CheckNow(); });
+            if (s == "available")
+            {
+                RectangleF r = R(x + bw - cw, y + 2, cw, 36);
+                p.Box(r, 8, hot == "update" ? Theme.Accent : Theme.Purple, Color.Transparent);
+                p.Text(label, r.X + cw / 2, r.Y + 18, 13, W.Semi, Color.White, 0);
+                On(r, "update", delegate { updater.CheckNow(); });
+            }
+            else if (s != "checking" && s != "installing" && s != "waiting")
+                Choices(p, "upd", new[] { "" }, new[] { label }, null, x + bw - cw, y + 2, delegate { updater.CheckNow(); });
             return y + 56;
         }
 

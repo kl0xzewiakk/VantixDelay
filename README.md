@@ -96,4 +96,6 @@ Change `Version` in [src/Version.cs](src/Version.cs) and push to `main`. When th
 
 LightDelay is an independent project, inspired by InstantDelay. It is not affiliated with InstantDelay, Twitch, YouTube, Kick, TikTok or OBS.
 
+Designed by [www.vantixfps.pl](https://www.vantixfps.pl).
+
 [MIT licence](LICENSE). The overlay uses the [Inter](https://github.com/rsms/inter) font under the [SIL Open Font License](assets/inter-LICENSE.txt).

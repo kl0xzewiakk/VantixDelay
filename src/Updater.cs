@@ -27,7 +27,7 @@ namespace LightDelay
         string staged;
         readonly object gate = new object();
         volatile bool asked;
-        bool wanted; // the button asked for the install, so an open window is no reason to wait
+        volatile bool wanted; // the Update button asked for the install, so an open window is no reason to wait
 
         /// <summary>What the Settings page shows: "", checking, latest, available, waiting, installing or failed.</summary>
         public volatile string Status = "";
@@ -36,14 +36,15 @@ namespace LightDelay
         void Say(string s) { Status = s; Action a = Changed; if (a != null) a(); }
 
         /// <summary>
-        /// The button in Settings. Checks now, also while automatic updates are off; then a second press installs what was found.
+        /// The button in Settings. The first press only checks; when that finds a version, the button installs it.
         /// A stream is never interrupted: the update waits until it is over.
         /// </summary>
         public void CheckNow()
         {
             if (Status == "checking" || Status == "installing") return;
+            if (Status == "available") wanted = true;
             asked = true;
-            Say("checking");
+            Say(wanted ? "installing" : "checking");
             timer.Change(0, Timeout.Infinite);
         }
 
@@ -77,16 +78,14 @@ namespace LightDelay
                 int next = Period;
                 try
                 {
-                    // Pressed with automatic updates off: the first press only reports, the next one installs.
-                    if (now && (engine.AutoUpdate || Found != null)) wanted = true;
-                    bool install = engine.AutoUpdate || wanted;
+                    bool install = wanted || engine.AutoUpdate && !now;
                     if (now && (!install || !engine.IdleFor(0)))
                     {
                         Release r = Newest();
                         Found = r == null ? null : r.Version;
                         if (r == null) wanted = false;
                         Say(r == null ? "latest" : install ? "waiting" : "available");
-                        if (install) next = retry;
+                        if (r != null && (install || engine.AutoUpdate)) next = retry;
                     }
                     else if (install)
                     {
@@ -106,13 +105,13 @@ namespace LightDelay
                                     restart();
                                     return;
                                 }
-                                Say("waiting");
+                                if (wanted) Say("waiting"); // otherwise the Update button stays
                                 next = retry;
                             }
                         }
                     }
                 }
-                catch (Exception) { staged = null; if (now || Status == "installing") Say("failed"); } // offline, read-only folder, bad download: keep running, try again later
+                catch (Exception) { staged = null; if (now || wanted || Status == "installing") Say("failed"); wanted = false; } // offline, read-only folder, bad download: keep running, try again later
                 timer.Change(asked ? 0 : next, Timeout.Infinite);
             }
         }
