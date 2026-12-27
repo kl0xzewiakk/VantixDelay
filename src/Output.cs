@@ -374,20 +374,27 @@ namespace VantixDelay
                                     if (late < step / 2) late = 0;
                                     soundStep = buf.Spacing(8, switchIndex, 21.333);
                                     joinSound = lastSound >= 0;
-                                    // The picture resumes a little later then, so let the old sound play on until it does.
-                                    for (long i = cursor; late > 0 && late < 1000 && i < buf.Next; i++)
-                                    {
-                                        Entry a = buf[i];
-                                        if (a.Type != 8) continue;
-                                        long p = a.Ts + Applied - baseTs, t = p + Ease(slip, p - joinedAt) + Ease(soundShift, p - joinedAt);
-                                        if (t > at + late - soundStep / 2) break;
-                                        if (t <= lastSound) continue;
-                                        lastSound = t;
-                                        RtmpConn.Frame(o, 4, 8, t, sid, buf.Payload(a, cache), a.Off, a.Len, RtmpConn.OutChunk);
-                                    }
                                     slip = late;
                                     joinedAt = at;
                                     soundShift = 0;
+                                    // Sound packets never line up with a frame. Fill the space with the sound from just before the new keyframe.
+                                    long from = switchIndex, first = Math.Max(buf.First, switchIndex - 400);
+                                    for (long i = switchIndex - 1; joinSound && i >= first; i--)
+                                    {
+                                        if (buf[i].Type != 8) continue;
+                                        if (buf[i].Ts + Target - baseTs + late < lastSound + soundStep / 2) break;
+                                        from = i;
+                                    }
+                                    for (long i = from; i < switchIndex; i++)
+                                    {
+                                        Entry a = buf[i];
+                                        if (a.Type != 8) continue;
+                                        long t = a.Ts + Target - baseTs + late;
+                                        if (joinSound && Math.Abs(lastSound + soundStep - t) <= soundStep * 1.5) soundShift = (long)Math.Round(lastSound + soundStep - t);
+                                        joinSound = false;
+                                        lastSound = Math.Max(lastSound, t + soundShift);
+                                        RtmpConn.Frame(o, 4, 8, lastSound, sid, buf.Payload(a, cache), a.Off, a.Len, RtmpConn.OutChunk);
+                                    }
                                     cursor = switchIndex; Applied = Target; switchIndex = -1;
                                     switched = true; join = dropVideo = false;
                                     continue;
