@@ -59,9 +59,9 @@ test(1, 'the overlay sample shows without a stream', async () => {
   await start(); assert.equal(await overlay(), ''); for (const s of ['live', 'adding', 'delayed']) { assert.equal((await cli(['preview', s])).code, 0); assert.equal(await overlay(), s); } assert.equal((await status()).state, 'offline');
   await cli(['preview', 'off']); assert.equal(await overlay(), ''); assert.equal((await cli(['preview', 'nope'])).code, 1); await cli(['preview', 'delayed']);
 });
-test(1, 'overlay opacity is kept within 10 and 100', async () => {
-  for (const v of ['9', '101']) assert.equal((await cli(['config', 'overlayOpacity', v])).code, 1);
-  assert.equal((await status()).overlay.opacity, 100); assert.equal((await cli(['config', 'overlayOpacity', '45'])).code, 0); assert.equal((await status()).overlay.opacity, 45);
+test(1, 'background opacity is kept within 0 and 100', async () => {
+  for (const v of ['-1', '101']) assert.equal((await cli(['config', 'overlayOpacity', v])).code, 1);
+  assert.equal((await status()).overlay.opacity, 80); assert.equal((await cli(['config', 'overlayOpacity', '45'])).code, 0); assert.equal((await status()).overlay.opacity, 45);
   assert.equal(JSON.parse(fs.readFileSync(path.join(home, 'config.json'))).overlayOpacity, 45);
 });
 test(0, 'passes the stream through live to every destination', async () => {

@@ -3,15 +3,15 @@
 <style>
 @font-face{font-family:Inter;src:url(/inter.woff2);font-weight:500 800}
 /* One pill, drawn 100 px high and scaled with zoom. It widens for a moment to say what changed. */
-html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-family:Inter,"Segoe UI",sans-serif;--bg:rgba(10,10,14,.8);--fg:#fff;--line:transparent;--b:0px;--l:0px;--u:0px;--edge:var(--line)}
-[data-theme=light]{--bg:#f6f6f8;--fg:#18181b}
-[data-theme=dark]{--bg:#101216;--l:8px;--edge:var(--acc)}
-[data-theme=outline]{--bg:rgba(10,10,14,.8);--line:var(--acc);--b:4px;--l:4px;--u:4px}
-[data-theme=dark-glass]{--bg:rgba(52,52,57,.72);--line:rgba(255,255,255,.18);--b:3px;--l:3px;--u:3px}
-[data-theme=light-glass]{--bg:rgba(225,225,230,.8);--fg:#09090b;--line:rgba(255,255,255,.7);--b:3px;--l:3px;--u:3px}
+html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-family:Inter,"Segoe UI",sans-serif;--bg:10 10 14;--fg:#fff;--line:transparent;--b:0px;--l:0px;--u:0px;--edge:var(--line)}
+[data-theme=light]{--bg:246 246 248;--fg:#18181b}
+[data-theme=dark]{--bg:16 18 22;--l:8px;--edge:var(--acc)}
+[data-theme=outline]{--line:var(--acc);--b:4px;--l:4px;--u:4px}
+[data-theme=dark-glass]{--bg:52 52 57;--line:rgba(255,255,255,.18);--b:3px;--l:3px;--u:3px}
+[data-theme=light-glass]{--bg:225 225 230;--fg:#09090b;--line:rgba(255,255,255,.7);--b:3px;--l:3px;--u:3px}
 #at{position:fixed;inset:0;display:flex;padding:28px}
-#pill{box-sizing:border-box;height:100px;display:flex;align-items:center;overflow:hidden;background:var(--bg);background-clip:padding-box;color:var(--fg);border:var(--b) solid var(--line);border-left:var(--l) solid var(--edge);border-bottom-width:var(--u);border-radius:var(--r);opacity:0;visibility:hidden}
-#pill.on{opacity:var(--o,1);visibility:visible}
+#pill{box-sizing:border-box;height:100px;display:flex;align-items:center;overflow:hidden;background:rgb(var(--bg) / var(--o,1));color:var(--fg);border:var(--b) solid var(--line);border-left:var(--l) solid var(--edge);border-bottom-width:var(--u);border-radius:var(--r);opacity:0;visibility:hidden}
+#pill.on{opacity:1;visibility:visible}
 #in{display:flex;align-items:center;gap:20px;padding:0 38px;white-space:nowrap;font-size:42px;font-weight:600;font-feature-settings:"tnum"}
 #words{position:relative;display:block}#words span{display:block}#words .old{position:absolute;left:0;top:0}
 .motion #pill{transition:width .7s cubic-bezier(.22,1,.36,1),opacity .45s ease,transform .7s cubic-bezier(.22,1,.36,1),visibility .45s,background-color .5s,border-color .5s,color .5s}

@@ -9,7 +9,7 @@ namespace VantixDelay
 {
     static class App
     {
-        public const string Version = "1.2.11";
+        public const string Version = "1.2.12";
         /// <summary>What OBS sends when the real key is saved in VantixDelay. Not a secret: only this PC can connect.</summary>
         public const string LocalKey = "vantixdelay-local-key";
         /// <summary>The same from when the app was called LightDelay; it is still saved in people's OBS.</summary>
