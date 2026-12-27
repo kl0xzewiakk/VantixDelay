@@ -38,10 +38,12 @@ namespace VantixDelay
 
     sealed class Config
     {
-        public const int MaxDelay = 600;
+        public const int MaxDelay = 600, MaxLag = 60;
         public int RtmpPort = 1935, HttpPort = 7788;
         public string Mode = "instant";
         public int BufferSeconds = 60, LastDelay = 30;
+        /// <summary>Seconds viewers are behind anyway. Every delay in the app is the total they see, so this part is not added again.</summary>
+        public int StreamLag;
         public string Lang = "en";
         public bool CloseToTray, Hotkeys, AutoUpdate = true;
         public string OverlayTheme = "clean", OverlayPosition = "top-right", OverlayBadgeSize = "m", OverlayAccent = "violet";
@@ -88,7 +90,8 @@ namespace VantixDelay
             c.HttpPort = Port(Json.Int(d, "httpPort", c.HttpPort), c.HttpPort);
             c.Mode = Json.Str(d, "mode", "instant") == "overlay" ? "overlay" : "instant";
             c.BufferSeconds = Clamp(Json.Int(d, "bufferSeconds", 60), 5, MaxDelay);
-            c.LastDelay = Clamp(Json.Int(d, "lastDelay", 30), 1, MaxDelay);
+            c.StreamLag = Clamp(Json.Int(d, "streamLag", 0), 0, MaxLag);
+            c.LastDelay = Clamp(Json.Int(d, "lastDelay", 30), c.StreamLag + 1, MaxDelay);
             c.Lang = Json.Str(d, "lang", "en") == "fr" ? "fr" : "en";
             c.CloseToTray = Json.Bool(d, "closeToTray", false);
             c.Hotkeys = Json.Bool(d, "hotkeys", false);
@@ -170,7 +173,7 @@ namespace VantixDelay
             }
             var d = new Dictionary<string, object>();
             d["rtmpPort"] = RtmpPort; d["httpPort"] = HttpPort; d["mode"] = Mode;
-            d["bufferSeconds"] = BufferSeconds; d["lastDelay"] = LastDelay; d["lang"] = Lang;
+            d["bufferSeconds"] = BufferSeconds; d["lastDelay"] = LastDelay; d["streamLag"] = StreamLag; d["lang"] = Lang;
             d["closeToTray"] = CloseToTray; d["hotkeys"] = Hotkeys; d["autoUpdate"] = AutoUpdate;
             d["overlayTheme"] = OverlayTheme; d["overlayPosition"] = OverlayPosition;
             d["overlayShowLive"] = OverlayShowLive; d["overlayPopup"] = OverlayPopup;
@@ -254,6 +257,7 @@ namespace VantixDelay
                     case "overlayTheme": OverlayTheme = Choice(d, k, Themes); break;
                     case "overlayPosition": OverlayPosition = Choice(d, k, Positions); break;
                     case "bufferSeconds": BufferSeconds = Range(d, k, 5, MaxDelay); break;
+                    case "streamLag": StreamLag = Range(d, k, 0, MaxLag); LastDelay = Math.Max(LastDelay, StreamLag + 1); break;
                     case "rtmpPort": RtmpPort = Range(d, k, 1, 65535); break;
                     case "httpPort": HttpPort = Range(d, k, 1, 65535); break;
                     case "closeToTray": CloseToTray = Flag(d, k); break;

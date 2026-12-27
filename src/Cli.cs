@@ -112,6 +112,7 @@ Destinations
 
 Settings
   mode instant|overlay     instant buffers all the time, overlay only on demand
+  lag <seconds>            Your normal stream lag (0-60). Delays then mean the total viewers see
   buffer <seconds>         Delay available right away in instant mode (5-600)
   config                   Show settings
   config <name> <value>    Change one, for example: config rtmpPort 1936
@@ -184,6 +185,7 @@ Exit codes: 0 ok, 1 invalid request, 2 bad usage, 3 not running
                 case "status": Max(a, 1); Print(Call("GET", "/api/status", null)); return 0;
                 case "watch": Max(a, 1); return Watch();
                 case "mode": Max(a, 2); return Change("mode", Arg(a, 1, "mode (instant or overlay)").ToLowerInvariant());
+                case "lag": Max(a, 2); return Change("streamLag", (double)Seconds(Arg(a, 1, "number of seconds")));
                 case "buffer": Max(a, 2); return Change("bufferSeconds", (double)Seconds(Arg(a, 1, "number of seconds")));
                 case "config": return ConfigCmd(a);
                 case "dest": case "destination": return Dest(a);
@@ -229,6 +231,7 @@ Exit codes: 0 ok, 1 invalid request, 2 bad usage, 3 not running
             string err = Json.Str(d, "error", "");
             if (err.Length > 0) Out.WriteLine("Problem:   " + err);
             Out.WriteLine("Mode:      " + Json.Str(d, "mode", "") + (Json.Str(d, "mode", "") == "instant" ? " (" + Json.Int(d, "bufferSeconds", 0) + "s buffer)" : ""));
+            if (Json.Int(d, "streamLag", 0) > 0) Out.WriteLine("Lag:       " + Json.Int(d, "streamLag", 0) + "s, counted in the delay");
             foreach (object o in (List<object>)d["destinations"])
             {
                 var x = (Dictionary<string, object>)o;
@@ -283,7 +286,7 @@ Exit codes: 0 ok, 1 invalid request, 2 bad usage, 3 not running
             }
             Config c = Config.Load();
             var d = new Dictionary<string, object>();
-            d["mode"] = c.Mode; d["bufferSeconds"] = c.BufferSeconds; d["rtmpPort"] = c.RtmpPort; d["httpPort"] = c.HttpPort;
+            d["mode"] = c.Mode; d["streamLag"] = c.StreamLag; d["bufferSeconds"] = c.BufferSeconds; d["rtmpPort"] = c.RtmpPort; d["httpPort"] = c.HttpPort;
             d["lang"] = c.Lang; d["closeToTray"] = c.CloseToTray; d["hotkeys"] = c.Hotkeys; d["autoUpdate"] = c.AutoUpdate;
             d["overlayTheme"] = c.OverlayTheme; d["overlayPosition"] = c.OverlayPosition;
             d["overlayShowLive"] = c.OverlayShowLive; d["overlayPopup"] = c.OverlayPopup;

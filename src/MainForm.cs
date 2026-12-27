@@ -644,13 +644,14 @@ namespace VantixDelay
 
             if (Problem.Length > 0) p.Text(Problem, cx, y + 594, 12.5f, W.Semi, Theme.Red, 0, false, w - Side - 60);
             else if (snap.State == "offline") p.Text(T("Waiting for OBS. See Setup if this is your first time.", "En attente d'OBS. Voir Installation pour la première utilisation."), cx, y + 594, 12.5f, W.Regular, Theme.Mute, 0);
+            else if (snap.Target > 0 && cfg.StreamLag > 0) p.Text(T("VantixDelay adds " + (snap.Target - cfg.StreamLag) + "s to your normal " + cfg.StreamLag + "s of stream lag.", "VantixDelay ajoute " + (snap.Target - cfg.StreamLag) + " s à votre latence habituelle de " + cfg.StreamLag + " s."), cx, y + 594, 12.5f, W.Regular, Theme.Mute, 0);
 
             Cards(p, cx, h, up);
         }
 
         void SetValue(int s)
         {
-            s = Config.Clamp(s, 1, Config.MaxDelay);
+            s = Config.Clamp(s, cfg.StreamLag + 1, Config.MaxDelay);
             if (snap.Target > 0) { engine.SetDelay(s); return; }
             lock (engine.Gate) cfg.LastDelay = s;
             Invalidate();
@@ -1132,6 +1133,7 @@ namespace VantixDelay
         {
             float y = Header(p, T("Settings", "Paramètres"), T("Changes are saved right away.", "Les modifications sont enregistrées immédiatement."), w);
             string restart = T("Applies after VantixDelay restarts.", "S'applique après redémarrage de VantixDelay.");
+            y = Number(p, "streamLag", T("Your normal stream lag, in seconds", "Votre latence habituelle, en secondes"), T("How far behind viewers are with no delay (0 to 60). The delay you pick then includes it.", "Le retard des spectateurs sans délai (0 à 60). Le délai choisi l'inclut alors."), cfg.StreamLag, y, w);
             y = Number(p, "bufferSeconds", T("Instant buffer, in seconds", "Tampon instantané, en secondes"), T("The longest delay you can switch on without waiting (5 to 600).", "Le délai maximal disponible sans attente (5 à 600)."), cfg.BufferSeconds, y, w);
             y = HotkeyOption(p, y, w);
             y = Option(p, "ct", T("Keep running when the window is closed", "Continuer quand la fenêtre est fermée"), T("VantixDelay stays in the notification area.", "VantixDelay reste dans la zone de notification."), cfg.CloseToTray, y, w, delegate { Set("closeToTray", !cfg.CloseToTray); });

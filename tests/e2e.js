@@ -61,6 +61,14 @@ test(1, 'repeated switching never drifts, disconnects or breaks decoding', async
   for (let i = 0; i < 4; i++) { await cli(['set', String(2 + i % 2 * 2)]); await sleep(1400); await cli(['toggle']); await sleep(1300); }
   await cli(['set', '3']); await cli(['live']); await cli(['set', '2']); await sleep(1500); near(lag(o, A), 2, 0.15, 'lag'); await cli(['live']); await sleep(1500); assert.equal(A.connects, 1); assert(continuous(A, 'A') >= 10); assert.equal(continuous(B, 'B'), 0);
 });
+test(1, 'the normal stream lag counts towards the delay', async () => {
+  assert.equal((await cli(['lag', '61'])).code, 1); assert.equal((await cli(['lag', '3'])).code, 0); await sleep(300); let s = await status(); assert.equal(s.state, 'live'); assert.equal(s.current, 0);
+  await cli(['set', '5']); await sleep(1500); near(lag(o, A), 2, 0.15, 'added part'); near(lag(o, B), 0, 0.15, 'always-live destination'); s = await status(); assert.equal(s.state, 'delayed'); assert.equal(s.current, 5); assert.equal(s.destinations.find(d => d.id === 'twitch').current, 5);
+  await cli(['lag', '1']); await sleep(1500); near(lag(o, A), 4, 0.15, 'after changing the lag'); s = await status(); assert.equal(s.current, 5); assert.equal(s.state, 'delayed');
+  await cli(['lag', '3']); await cli(['set', '2']); await sleep(1500); near(lag(o, A), 1, 0.15, 'smallest delay'); assert.equal((await status()).current, 4);
+  await cli(['sub', '5']); await sleep(1500); near(lag(o, A), 0, 0.15, 'back to live'); assert.equal((await status()).state, 'live');
+  await cli(['add', '2']); await sleep(1500); near(lag(o, A), 2, 0.15, 'add from live'); assert.equal((await status()).current, 5); await cli(['live']); await cli(['lag', '0']); await sleep(1500); assert.equal(A.connects, 1); continuous(A, 'A');
+});
 test(2, 'overlay mode: stays live while it buffers', async () => {
   await cli(['mode', 'overlay']); await sleep(2500); await cli(['set', '12']); await sleep(1000); near(lag(o, A), 0, 0.15, 'still live'); const s = (await status()); assert.equal(s.state, 'buffering'); assert(s.remaining > 2 && s.remaining <= 7, 'remaining ' + s.remaining);
   await sleep(2000); near((await status()).remaining, s.remaining - 2, 1.1, 'countdown');

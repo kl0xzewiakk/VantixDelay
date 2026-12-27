@@ -36,7 +36,7 @@ namespace VantixDelay
     {
         public string State, Mode, Error;
         public bool Streaming;
-        public int Target, Current, Remaining, LastDelay, BufferSeconds, Buffered;
+        public int Target, Current, Remaining, LastDelay, BufferSeconds, Buffered, StreamLag;
         public long Uptime, BytesIn, BytesOut;
         public List<DestStatus> Destinations = new List<DestStatus>();
 
@@ -45,7 +45,7 @@ namespace VantixDelay
             var d = new Dictionary<string, object>();
             d["app"] = "VantixDelay"; d["version"] = App.Version;
             d["state"] = State; d["mode"] = Mode; d["error"] = Error; d["streaming"] = Streaming;
-            d["target"] = Target; d["current"] = Current; d["remaining"] = Remaining; d["lastDelay"] = LastDelay;
+            d["target"] = Target; d["current"] = Current; d["remaining"] = Remaining; d["lastDelay"] = LastDelay; d["streamLag"] = StreamLag;
             d["bufferSeconds"] = BufferSeconds; d["buffered"] = Buffered;
             d["uptime"] = Uptime; d["bytesIn"] = BytesIn; d["bytesOut"] = BytesOut;
             var l = new List<object>();
@@ -300,9 +300,10 @@ namespace VantixDelay
 
         public void SetDelay(int seconds)
         {
-            seconds = Config.Clamp(seconds, 0, Config.MaxDelay);
             lock (Gate)
             {
+                // A total below the normal lag is impossible, so the smallest delay is one second more.
+                seconds = seconds <= 0 ? 0 : Config.Clamp(seconds, Cfg.StreamLag + 1, Config.MaxDelay);
                 target = seconds;
                 bool save = seconds > 0 && Cfg.LastDelay != seconds;
                 if (save) Cfg.LastDelay = seconds;
@@ -322,7 +323,11 @@ namespace VantixDelay
         public void Adjust(int by)
         {
             int next;
-            lock (Gate) next = target + by;
+            lock (Gate) 
+            {
+                next = (target > 0 ? target : Cfg.StreamLag) + by;
+                if (next <= Cfg.StreamLag) next = 0;
+            }
             SetDelay(next);
         }
 
@@ -331,6 +336,7 @@ namespace VantixDelay
             lock (Gate)
             {
                 Cfg.Apply(change);
+                if (target > 0) target = Math.Max(target, Cfg.StreamLag + 1);
                 Cfg.Save();
                 SyncOutputs();
             }
@@ -344,6 +350,12 @@ namespace VantixDelay
             catch (UnauthorizedAccessException) { }
         }
 
+        /// <summary>What VantixDelay itself has to add to reach the chosen total. Gate held.</summary>
+        long Added { get { return target > 0 ? (target - Cfg.StreamLag) * 1000L : 0; } }
+
+        /// <summary>The total viewers see for a delay added here, in seconds. Gate held.</summary>
+        int Total(long added) { return added > 0 ? (int)(added / 1000) + Cfg.StreamLag : 0; }
+
         /// <summary>Makes the running outputs match the configured destinations. Gate held.</summary>
         void SyncOutputs()
         {
@@ -352,14 +364,14 @@ namespace VantixDelay
             foreach (Output o in s.Outputs.ToArray())
             {
                 Destination d = Cfg.Find(o.Id);
-                if (d != null && d.Enabled && o.Matches(d)) o.Retarget(d.Delayed ? target * 1000L : 0);
+                if (d != null && d.Enabled && o.Matches(d)) o.Retarget(d.Delayed ? Added : 0);
                 else { s.Outputs.Remove(o); o.Stop(); }
             }
             if (s.Ended) return;
             foreach (Destination d in Cfg.Destinations)
             {
                 if (!d.Enabled || s.Outputs.Exists(delegate(Output o) { return o.Id == d.Id; })) continue;
-                var n = new Output(this, s, d, d.Delayed ? target * 1000L : 0);
+                var n = new Output(this, s, d, d.Delayed ? Added : 0);
                 s.Outputs.Add(n);
                 n.Start();
             }
@@ -373,7 +385,7 @@ namespace VantixDelay
                 Session s = cur;
                 var r = new Snapshot
                 {
-                    Mode = Cfg.Mode, Target = target, LastDelay = Cfg.LastDelay, BufferSeconds = Cfg.BufferSeconds,
+                    Mode = Cfg.Mode, Target = target, LastDelay = Cfg.LastDelay, BufferSeconds = Cfg.BufferSeconds, StreamLag = Cfg.StreamLag,
                     BytesIn = bytesIn, BytesOut = BytesOut, Error = listenError,
                     Streaming = s != null && !s.Ended,
                     State = s == null ? "offline" : target > 0 ? "delayed" : "live"
@@ -392,7 +404,7 @@ namespace VantixDelay
                     if (o != null)
                     {
                         x.State = o.State; x.Error = o.Error;
-                        x.Current = o.Started ? (int)(o.Applied / 1000) : 0;
+                        x.Current = o.Started ? Total(o.Applied) : 0;
                         if (d.Delayed)
                         {
                             any = true;
@@ -404,9 +416,9 @@ namespace VantixDelay
                     }
                     r.Destinations.Add(x);
                 }
-                r.Current = any ? (int)(applied / 1000) : s == null ? target : 0;
+                r.Current = any ? Total(applied) : s == null ? target : 0;
                 r.Remaining = (int)((remaining + 999) / 1000);
-                if (s != null && any && pending) r.State = target * 1000L > applied ? "buffering" : "switching";
+                if (s != null && any && pending) r.State = Added > applied ? "buffering" : "switching";
                 else if (s != null && !any) r.State = "live";
                 return r;
             }

@@ -69,6 +69,7 @@ When a delay turns on, viewers see the last seconds again. When it turns off, th
 ```
 vdelay start                 open the app (or: vdelay run, without a window)
 vdelay set 30                30 seconds of delay
+vdelay lag 5                 viewers are 5 seconds behind anyway; delays then mean the total they see
 vdelay toggle                switch between live and the last delay
 vdelay live                  back to live
 vdelay status --json         state for scripts
