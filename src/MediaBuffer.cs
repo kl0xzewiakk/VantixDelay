@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 
-namespace LightDelay
+namespace VantixDelay
 {
     /// <summary>1 MB block of packed payloads. Lives in RAM, or in the spill file once the RAM cap is reached.</summary>
     sealed class Segment
@@ -30,7 +30,7 @@ namespace LightDelay
 
     /// <summary>
     /// Time-ordered FIFO of media messages with a hard RAM cap; anything above it goes to a
-    /// delete-on-close file in the LightDelay folder. Not thread-safe: callers hold the engine gate.
+    /// delete-on-close file in the VantixDelay folder. Not thread-safe: callers hold the engine gate.
     /// </summary>
     sealed class MediaBuffer : IDisposable
     {
@@ -87,7 +87,7 @@ namespace LightDelay
                     // Next to the config, not in %TEMP%, so cleanup tools leave a running stream alone.
                     string dir = Path.Combine(Config.Home, "buffer");
                     Directory.CreateDirectory(dir);
-                    spill = new FileStream(Path.Combine(dir, "lightdelay-" + Guid.NewGuid().ToString("N") + ".buf"),
+                    spill = new FileStream(Path.Combine(dir, "vantixdelay-" + Guid.NewGuid().ToString("N") + ".buf"),
                         FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 4096, FileOptions.DeleteOnClose | FileOptions.RandomAccess);
                 }
                 long slot = freeSlots.Count > 0 ? freeSlots.Pop() : slotCount++;

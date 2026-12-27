@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>LightDelay</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>VantixDelay</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#030304;color:#ece9f7;font:14px "Segoe UI Variable Text","Segoe UI",sans-serif;padding:14px;text-align:center}
@@ -21,7 +21,7 @@ button.on{background:#3b326a;border-color:#5a4c9e}
 <form class="r"><input id="v" type="number" min="0" max="600" value="30" aria-label="Delay in seconds"><button id="go">Enable Delay</button></form>
 <script>
 const $=i=>document.getElementById(i);let s=null,init=false;
-const post=(p,b)=>fetch('/api/'+p,{method:'POST',body:b?JSON.stringify(b):''}).then(async r=>{const j=await r.json();if(!r.ok)$('h').textContent=j.error;else draw(j)}).catch(()=>{$('h').textContent='LightDelay is not running'});
+const post=(p,b)=>fetch('/api/'+p,{method:'POST',body:b?JSON.stringify(b):''}).then(async r=>{const j=await r.json();if(!r.ok)$('h').textContent=j.error;else draw(j)}).catch(()=>{$('h').textContent='VantixDelay is not running'});
 function draw(x){s=x;$('st').className=x.state;$('st').textContent=x.state.toUpperCase();$('n').firstChild.data=x.current;
  if(!init){$('v').value=x.lastDelay;init=true}
  $('h').textContent=x.error||(x.state==='offline'?'Waiting for OBS':x.state==='buffering'?x.target+'s in '+x.remaining+'s':x.state==='switching'?'Switching at the next keyframe':'');

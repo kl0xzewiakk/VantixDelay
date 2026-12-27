@@ -4,7 +4,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace LightDelay
+namespace VantixDelay
 {
     sealed class Destination
     {
@@ -50,19 +50,11 @@ namespace LightDelay
             OverlayIconMatch, OverlayLiveGreen;
         public List<Destination> Destinations = new List<Destination>();
 
-        public static string Home
-        {
-            get
-            {
-                string h = Environment.GetEnvironmentVariable("LIGHTDELAY_HOME");
-                return string.IsNullOrEmpty(h)
-                    ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "LightDelay")
-                    : h;
-            }
-        }
+        public static string Home { get { return Rename.Home; } }
 
         public static string FilePath { get { return Path.Combine(Home, "config.json"); } }
 
+        // Never change this text: saved stream keys could no longer be read.
         static readonly byte[] Entropy = Encoding.UTF8.GetBytes("LightDelay.StreamKey.v1");
 
         static string Protect(string s)
@@ -231,7 +223,7 @@ namespace LightDelay
             if (url.Length > 0)
             {
                 var u = RtmpUrl.Parse(url);
-                if (u.IsLoopback && u.Port == RtmpPort) throw new ArgumentException("That URL points back to LightDelay itself.");
+                if (u.IsLoopback && u.Port == RtmpPort) throw new ArgumentException("That URL points back to VantixDelay itself.");
             }
             else if (enabled) throw new ArgumentException("Set a server URL for " + x.Name + " before turning it on.");
             if (key.Length > 512 || name.Length > 40) throw new ArgumentException("That value is too long.");

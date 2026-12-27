@@ -8,7 +8,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Threading;
 
-namespace LightDelay
+namespace VantixDelay
 {
     /// <summary>
     /// Installs new GitHub releases by itself. It does nothing at all while a stream is running, while a delayed
@@ -16,12 +16,12 @@ namespace LightDelay
     /// </summary>
     sealed class Updater
     {
-        static readonly string[] Files = { "LightDelay.exe", "ldelay.exe" };
+        static readonly string[] Files = { "VantixDelay.exe", "vdelay.exe" };
         readonly Engine engine;
         readonly Func<bool> uiReady;
         readonly Action restart;
         readonly Timer timer;
-        readonly string api = "https://api.github.com/repos/kl0xzewiakk/LightDelay/releases/latest";
+        readonly string api = "https://api.github.com/repos/kl0xzewiakk/VantixDelay/releases/latest";
         readonly int first = 10000, retry = 60000, grace = 60000;
         const int Period = 6 * 3600 * 1000;
         string staged;
@@ -55,14 +55,14 @@ namespace LightDelay
         {
             engine = e; this.uiReady = uiReady; this.restart = restart;
             // For the tests. Only this PC is accepted, so the variable cannot redirect updates elsewhere.
-            string test = Environment.GetEnvironmentVariable("LIGHTDELAY_UPDATE_URL");
+            string test = Rename.Env("UPDATE_URL");
             if (!string.IsNullOrEmpty(test) && test.StartsWith("http://127.0.0.1:", StringComparison.Ordinal)) { api = test; first = 3000; retry = 1000; grace = 2000; }
             timer = new Timer(delegate { Tick(); }, null, Timeout.Infinite, Timeout.Infinite);
         }
 
         public void Start()
         {
-            foreach (string f in Files) try { File.Delete(Path.Combine(Dir, f + ".old")); } catch (Exception) { /* still closing; removed next time */ }
+            foreach (KeyValuePair<string, string> f in Rename.Targets()) try { File.Delete(Path.Combine(Dir, f.Key + ".old")); } catch (Exception) { /* still closing; removed next time */ }
             timer.Change(first, Timeout.Infinite);
         }
 
@@ -120,7 +120,7 @@ namespace LightDelay
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             var r = (HttpWebRequest)WebRequest.Create(url);
-            r.UserAgent = "LightDelay";
+            r.UserAgent = "VantixDelay";
             r.Timeout = r.ReadWriteTimeout = 20000;
             return (HttpWebResponse)r.GetResponse();
         }
@@ -155,7 +155,7 @@ namespace LightDelay
             foreach (object o in (List<object>)assets)
             {
                 var a = o as Dictionary<string, object>;
-                if (a != null && Json.Str(a, "name", "") == "LightDelay-" + v + "-win64.zip")
+                if (a != null && Json.Str(a, "name", "") == "VantixDelay-" + v + "-win64.zip")
                     return new Release { Version = v.ToString(), Url = Json.Str(a, "browser_download_url", ""), Digest = Json.Str(a, "digest", "") };
             }
             return null;
@@ -196,13 +196,13 @@ namespace LightDelay
             var done = new List<string>();
             try
             {
-                foreach (string f in Files)
+                foreach (KeyValuePair<string, string> f in Rename.Targets())
                 {
-                    string cur = Path.Combine(Dir, f), old = cur + ".old";
+                    string cur = Path.Combine(Dir, f.Key), old = cur + ".old";
                     File.Delete(old);
                     if (File.Exists(cur)) File.Move(cur, old);
                     done.Add(cur);
-                    File.Copy(Path.Combine(Staging, f), cur);
+                    File.Copy(Path.Combine(Staging, f.Value), cur);
                 }
             }
             catch (Exception)

@@ -8,7 +8,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
-namespace LightDelay
+namespace VantixDelay
 {
     sealed class CliError : Exception
     {
@@ -53,7 +53,8 @@ namespace LightDelay
                 Dictionary<string, object> d = null;
                 try { if (i > 0) d = Json.ParseObject(all.Substring(i + 4)); } catch (FormatException) { }
                 if (d != null && d.ContainsKey("error") && !d.ContainsKey("app")) throw new CliError(1, Json.Str(d, "error", "Request failed"));
-                if (d == null || Json.Str(d, "app", "") != "LightDelay") throw new CliError(3, "Port " + port + " is used by a program that is not LightDelay.");
+                string app = d == null ? "" : Json.Str(d, "app", "");
+                if (app != "VantixDelay" && app != "LightDelay") throw new CliError(3, "Port " + port + " is used by a program that is not VantixDelay.");
                 return d;
             }
         }
@@ -76,12 +77,12 @@ namespace LightDelay
 
     static class Cli
     {
-        public const string NotRunning = "LightDelay is not running. Start it with: ldelay start";
+        public const string NotRunning = "VantixDelay is not running. Start it with: vdelay start";
 
         const string Help =
-@"LightDelay {0} - change stream delay while you are live
+@"VantixDelay {0} - change stream delay while you are live
 
-Usage: ldelay <command> [options]
+Usage: vdelay <command> [options]
 
 Delay
   set <seconds>            Set the delay (0-600)
@@ -116,9 +117,9 @@ Settings
   config <name> <value>    Change one, for example: config rtmpPort 1936
 
 App
-  start                    Open the LightDelay window
+  start                    Open the VantixDelay window
   run                      Run without a window, until Ctrl+C
-  stop                     Quit LightDelay
+  stop                     Quit VantixDelay
 
 Options
   --json                   Machine-readable output
@@ -144,11 +145,11 @@ Exit codes: 0 ok, 1 invalid request, 2 bad usage, 3 not running
         static int Fail(string m, int code)
         {
             if (json) { var d = new Dictionary<string, object>(); d["error"] = m; Console.Error.WriteLine(Json.Write(d)); }
-            else Console.Error.WriteLine("ldelay: " + m);
+            else Console.Error.WriteLine("vdelay: " + m);
             return code;
         }
 
-        static CliError Usage(string m) { return new CliError(2, m + " See: ldelay --help"); }
+        static CliError Usage(string m) { return new CliError(2, m + " See: vdelay --help"); }
 
         static string Arg(List<string> a, int i, string what)
         {
@@ -188,7 +189,7 @@ Exit codes: 0 ok, 1 invalid request, 2 bad usage, 3 not running
                 case "dest": case "destination": return Dest(a);
                 case "start": Max(a, 1); return Start();
                 case "run": Max(a, 1); return Headless();
-                case "stop": case "quit": Max(a, 1); Call("POST", "/api/quit", null); if (!json) Out.WriteLine("LightDelay stopped."); return 0;
+                case "stop": case "quit": Max(a, 1); Call("POST", "/api/quit", null); if (!json) Out.WriteLine("VantixDelay stopped."); return 0;
                 default: throw Usage("Unknown command '" + a[0] + "'.");
             }
         }
@@ -264,7 +265,7 @@ Exit codes: 0 ok, 1 invalid request, 2 bad usage, 3 not running
             var d = new Dictionary<string, object>();
             d["op"] = "set"; d[k] = v;
             Submit(d);
-            if (!json) Out.WriteLine(k + " = " + Json.Write(v).Trim('"') + (k == "rtmpPort" || k == "httpPort" ? " (applies after LightDelay restarts)" : ""));
+            if (!json) Out.WriteLine(k + " = " + Json.Write(v).Trim('"') + (k == "rtmpPort" || k == "httpPort" ? " (applies after VantixDelay restarts)" : ""));
             return 0;
         }
 
@@ -363,8 +364,8 @@ Exit codes: 0 ok, 1 invalid request, 2 bad usage, 3 not running
 
         static int Start()
         {
-            string exe = Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location), "LightDelay.exe");
-            if (!File.Exists(exe)) throw new CliError(1, "LightDelay.exe must be in the same folder as ldelay.exe.");
+            string exe = Rename.Exe;
+            if (!File.Exists(exe)) throw new CliError(1, "VantixDelay.exe must be in the same folder as vdelay.exe.");
             Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true });
             return 0;
         }
@@ -378,7 +379,7 @@ Exit codes: 0 ok, 1 invalid request, 2 bad usage, 3 not running
             e.Start();
             if (!e.Listening) throw new CliError(1, e.ListenError);
             Console.CancelKeyPress += delegate(object s, ConsoleCancelEventArgs x) { x.Cancel = true; quit.Set(); };
-            Out.WriteLine("LightDelay " + App.Version + " is ready.");
+            Out.WriteLine("VantixDelay " + App.Version + " is ready.");
             Out.WriteLine("  OBS server:  rtmp://127.0.0.1:" + e.Cfg.RtmpPort + "/live");
             Out.WriteLine("  Control:     http://127.0.0.1:" + e.Cfg.HttpPort + "/");
             quit.WaitOne();

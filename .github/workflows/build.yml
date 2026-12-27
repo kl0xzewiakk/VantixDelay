@@ -21,18 +21,41 @@ jobs:
         shell: ${{ matrix.shell }}
     steps:
       - uses: actions/checkout@v4
+      - name: Build and serve this version as if it were the latest release
+        shell: powershell
+        run: |
+          ./build.ps1
+          Compress-Archive dist/VantixDelay.exe, dist/vdelay.exe test.zip
+          Start-Process node 'tests/fake-release.js', 'test.zip', '17999'
       - name: Install, then update over it
         env:
-          LIGHTDELAY_CI_TOKEN: ${{ github.token }}
+          VANTIXDELAY_UPDATE_URL: http://127.0.0.1:17999/latest
         run: |
           Get-Content -Raw install.ps1 | iex
           Get-Content -Raw install.ps1 | iex
-          ldelay --version
+          vdelay --version
       - name: Check PATH and shortcut in a new process
         run: |
           $p = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';'
-          if (@($p -like '*\Programs\LightDelay').Count -ne 1) { throw 'PATH entry missing or duplicated' }
-          if (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'LightDelay.lnk'))) { throw 'No shortcut' }
+          if (@($p -like '*\Programs\VantixDelay').Count -ne 1) { throw 'PATH entry missing or duplicated' }
+          if (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'VantixDelay.lnk'))) { throw 'No shortcut' }
+      - name: Install over a copy from when the app was called LightDelay
+        env:
+          VANTIXDELAY_UPDATE_URL: http://127.0.0.1:17999/latest
+        run: |
+          $programs = Join-Path $env:LOCALAPPDATA 'Programs'; $menu = [Environment]::GetFolderPath('Programs')
+          Rename-Item "$programs\VantixDelay" LightDelay
+          Rename-Item "$programs\LightDelay\VantixDelay.exe" LightDelay.exe
+          Rename-Item "$programs\LightDelay\vdelay.exe" ldelay.exe
+          Remove-Item "$menu\VantixDelay.lnk"
+          $l = (New-Object -ComObject WScript.Shell).CreateShortcut("$menu\LightDelay.lnk"); $l.TargetPath = "$programs\LightDelay\LightDelay.exe"; $l.Save()
+          New-Item -ItemType Directory -Force "$env:APPDATA\LightDelay" | Out-Null
+          [IO.File]::WriteAllText("$env:APPDATA\LightDelay\config.json", '{"lang":"fr"}')
+          Get-Content -Raw install.ps1 | iex
+          if ((vdelay config --json | ConvertFrom-Json).lang -ne 'fr') { throw 'Old settings were not found' }
+          foreach ($f in 'VantixDelay.exe', 'vdelay.exe', 'LightDelay.exe', 'ldelay.exe') { if (-not (Test-Path "$programs\LightDelay\$f")) { throw "$f is missing" } }
+          if (Test-Path "$programs\VantixDelay") { throw 'Installed twice' }
+          if ((Test-Path "$menu\LightDelay.lnk") -or -not (Test-Path "$menu\VantixDelay.lnk")) { throw 'Shortcut was not renamed' }
   # Publishes a release when src/Version.cs has a version that is not released yet.
   release:
     needs: [build, install]
@@ -54,6 +77,10 @@ jobs:
           if ($tags -contains "v$v") { Write-Host "v$v is already released"; exit 0 }
           powershell -File build.ps1
           if ($LASTEXITCODE) { throw 'Build failed' }
+          Compress-Archive dist/VantixDelay.exe, dist/vdelay.exe, README.md, LICENSE "VantixDelay-$v-win64.zip"
+          # Copies up to 1.2.2 look for the old names. They rename themselves after this update.
+          Copy-Item dist/VantixDelay.exe dist/LightDelay.exe
+          Copy-Item dist/vdelay.exe dist/ldelay.exe
           Compress-Archive dist/LightDelay.exe, dist/ldelay.exe, README.md, LICENSE "LightDelay-$v-win64.zip"
-          gh release create "v$v" "LightDelay-$v-win64.zip" --target $env:GITHUB_SHA --title "LightDelay $v" --generate-notes
+          gh release create "v$v" "VantixDelay-$v-win64.zip" "LightDelay-$v-win64.zip" --target $env:GITHUB_SHA --title "VantixDelay $v" --generate-notes
           if ($LASTEXITCODE) { throw 'Release failed' }

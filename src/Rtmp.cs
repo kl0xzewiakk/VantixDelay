@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 
-namespace LightDelay
+namespace VantixDelay
 {
     sealed class ByteBuf
     {

@@ -1,4 +1,4 @@
-namespace LightDelay
+namespace VantixDelay
 {
     static class CliMain
     {

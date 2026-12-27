@@ -54,7 +54,7 @@ function platform(port, { reject } = {}) {
         if (c === 'publish') {
           const o = 4 + c.length + 8 + 1 + 1; p.keys.push(m.subarray(o + 2, o + 2 + m.readUInt16BE(o)).toString());
           send(20, 1, Buffer.concat([str('onStatus'), num(0), NUL, obj(p.reject ? { level: 'error', code: 'NetStream.Publish.BadName', description: 'bad key' } : { level: 'status', code: 'NetStream.Publish.Start' })]));
-          // Ask for a pong; LightDelay must keep the stream running through it.
+          // Ask for a pong; VantixDelay must keep the stream running through it.
           sock.write(chunk(2, 4, 0, 0, Buffer.from([0, 6, 0, 0, 0, 9]), 128));
         }
         if (c === 'deleteStream') p.ended++;

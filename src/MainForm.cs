@@ -9,7 +9,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace LightDelay
+namespace VantixDelay
 {
     static class Program
     {
@@ -20,15 +20,15 @@ namespace LightDelay
         {
             get
             {
-                string h = Environment.GetEnvironmentVariable("LIGHTDELAY_HOME");
-                return "LightDelay.SingleInstance" + (string.IsNullOrEmpty(h) ? "" : "." + h.ToLowerInvariant().GetHashCode());
+                string h = Rename.Env("HOME");
+                return "LightDelay.SingleInstance" /* the old name, so both can never run at once */ + (string.IsNullOrEmpty(h) ? "" : "." + h.ToLowerInvariant().GetHashCode());
             }
         }
 
         [STAThread]
         static int Main(string[] args)
         {
-            // "LightDelay.exe toggle" runs a CLI command without a console window: handy for Stream Deck and shortcuts.
+            // "VantixDelay.exe toggle" runs a CLI command without a console window: handy for Stream Deck and shortcuts.
             bool tray = Array.IndexOf(args, "--tray") >= 0, updated = Array.IndexOf(args, "--updated") >= 0;
             if (args.Length > 0 && !tray && !updated) return Cli.Run(args);
             bool first;
@@ -38,12 +38,13 @@ namespace LightDelay
                 if (!first && updated) try { first = m.WaitOne(20000); } catch (AbandonedMutexException) { first = true; }
                 Config cfg;
                 try { cfg = Config.Load(); }
-                catch (Exception e) { MessageBox.Show(e.Message, "LightDelay", MessageBoxButtons.OK, MessageBoxIcon.Error); return 1; }
+                catch (Exception e) { MessageBox.Show(e.Message, "VantixDelay", MessageBoxButtons.OK, MessageBoxIcon.Error); return 1; }
                 if (!first)
                 {
                     try { Client.Call(cfg.HttpPort, "POST", "/api/show", null); } catch (CliError) { }
                     return 0;
                 }
+                Rename.Adopt();
                 if (Environment.OSVersion.Version.Major < 10) SetProcessDPIAware();
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
@@ -95,14 +96,14 @@ namespace LightDelay
             // Don't pull the window away from someone using it, except right after they opened it.
             updater = new Updater(engine, delegate { return !inUse || Clock.Now < 25000; }, delegate { Post(Relaunch); });
             updater.Changed += delegate { Post(Invalidate); };
-            Text = "LightDelay";
+            Text = "VantixDelay";
             BackColor = Theme.Main;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Opaque, true);
             AutoScaleMode = AutoScaleMode.None;
             StartPosition = FormStartPosition.CenterScreen;
             KeyPreview = true;
             Icon = Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location);
-            tray = new NotifyIcon { Icon = Icon, Text = "LightDelay" };
+            tray = new NotifyIcon { Icon = Icon, Text = "VantixDelay" };
             tray.MouseClick += delegate(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) Reveal(); };
             tick.Tick += delegate { Tick(); };
             engine.Changed += delegate { if (Interlocked.Exchange(ref refreshQueued, 1) == 0) Post(Refresh2); };
@@ -157,7 +158,7 @@ namespace LightDelay
 
         void Relaunch()
         {
-            var i = new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, "--updated" + (Visible ? "" : " --tray")) { UseShellExecute = true }; // false would hand our open ports to the new copy
+            var i = new ProcessStartInfo(Rename.Exe, "--updated" + (Visible ? "" : " --tray")) { UseShellExecute = true }; // false would hand our open ports to the new copy
             if (WindowState == FormWindowState.Minimized) i.WindowStyle = ProcessWindowStyle.Minimized;
             Process.Start(i);
             Quit();
@@ -176,7 +177,7 @@ namespace LightDelay
                 EndEdit(false);
                 Hide();
                 tray.ContextMenu = new ContextMenu(new[] {
-                    new MenuItem(T("Open LightDelay", "Ouvrir LightDelay"), delegate { Reveal(); }),
+                    new MenuItem(T("Open VantixDelay", "Ouvrir VantixDelay"), delegate { Reveal(); }),
                     new MenuItem(T("Toggle delay", "Activer / désactiver le délai"), delegate { engine.Toggle(); }),
                     new MenuItem("-"),
                     new MenuItem(T("Quit", "Quitter"), delegate { Quit(); }) });
@@ -403,8 +404,8 @@ namespace LightDelay
             p.Line(Side, 0, Side, h, Theme.Line);
             p.Line(0, 0, w0, 0, Theme.Line);
             p.Icon(Icons.Bolt, 27, 32, 26, Theme.Purple, true);
-            p.Text("Light", 44, 32, 19, W.Bold, Theme.Purple);
-            p.Text("Delay", 44 + p.Measure("Light", 19, W.Bold), 32, 19, W.Semi, Theme.Purple);
+            p.Text("Vantix", 44, 32, 19, W.Bold, Theme.Purple);
+            p.Text("Delay", 44 + p.Measure("Vantix", 19, W.Bold), 32, 19, W.Semi, Theme.Purple);
 
             Nav(p, "dashboard", Icons.Dashboard, T("Dashboard", "Tableau de bord"), 90);
             Nav(p, "multi", Icons.Globe, T("Multi-stream", "Multi-stream"), 135);
@@ -734,7 +735,7 @@ namespace LightDelay
                 p.Icon(Icons.Trash, rx, y + 32, 17, hot == "del" + d.Id ? Theme.Red : Theme.Mute, false);
                 On(R(rx - 14, y + 18, 28, 28), "del" + d.Id, delegate
                 {
-                    if (MessageBox.Show(this, T("Remove " + d.Name + " and its saved stream key?", "Supprimer " + d.Name + " et sa clé de stream ?"), "LightDelay", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) == DialogResult.OK)
+                    if (MessageBox.Show(this, T("Remove " + d.Name + " and its saved stream key?", "Supprimer " + d.Name + " et sa clé de stream ?"), "VantixDelay", MessageBoxButtons.OKCancel, MessageBoxIcon.Question) == DialogResult.OK)
                         Change("op", "remove", "id", d.Id);
                 });
                 Switch(p, "en" + d.Id, d.Enabled, rx - 68, y + 32, delegate { Change("op", "edit", "id", d.Id, "enabled", !d.Enabled); });
@@ -904,11 +905,11 @@ namespace LightDelay
         void DeckPage(Painter p, float w)
         {
             float y = Header(p, "Stream Deck", T("Add a System > Open action in Stream Deck and paste one of these. Copying includes the full path. No plugin needed.", "Ajoutez une action Système > Ouvrir dans Stream Deck et collez une de ces commandes. La copie inclut le chemin complet. Sans plugin."), w);
-            string exe = "\"" + Assembly.GetExecutingAssembly().Location + "\" ";
-            y = Copyable(p, "d1", T("Toggle delay", "Activer / désactiver le délai"), exe + "toggle", y, w, "LightDelay.exe toggle");
-            y = Copyable(p, "d2", T("Back to live", "Retour au direct"), exe + "live", y, w, "LightDelay.exe live");
-            y = Copyable(p, "d3", T("Set 30 seconds (change the number to taste)", "Régler 30 secondes (changez le nombre)"), exe + "set 30", y, w, "LightDelay.exe set 30");
-            y = Copyable(p, "d4", T("Add 5 seconds", "Ajouter 5 secondes"), exe + "add 5", y, w, "LightDelay.exe add 5") + 10;
+            string exe = "\"" + Rename.Exe + "\" ";
+            y = Copyable(p, "d1", T("Toggle delay", "Activer / désactiver le délai"), exe + "toggle", y, w, "VantixDelay.exe toggle");
+            y = Copyable(p, "d2", T("Back to live", "Retour au direct"), exe + "live", y, w, "VantixDelay.exe live");
+            y = Copyable(p, "d3", T("Set 30 seconds (change the number to taste)", "Régler 30 secondes (changez le nombre)"), exe + "set 30", y, w, "VantixDelay.exe set 30");
+            y = Copyable(p, "d4", T("Add 5 seconds", "Ajouter 5 secondes"), exe + "add 5", y, w, "VantixDelay.exe add 5") + 10;
             y = HotkeyOption(p, y, w);
             contentBottom = y + scroll;
         }
@@ -922,7 +923,7 @@ namespace LightDelay
         {
             float x = Side + 36, pw = Math.Min(760, w - Side - 72);
             float y = Header(p, T("Setup", "Installation"), T("You only do this once.", "À faire une seule fois."), w);
-            Section(p, T("1. Point OBS at LightDelay", "1. Dirigez OBS vers LightDelay"), y);
+            Section(p, T("1. Point OBS at VantixDelay", "1. Dirigez OBS vers VantixDelay"), y);
             y = p.Para(T("In OBS open Settings > Stream, set Service to Custom, and copy in this server and key.", "Dans OBS, ouvrez Paramètres > Flux, choisissez Personnalisé et copiez ce serveur et cette clé."), x, y + 16, pw, 13.5f, Theme.Mute) + 6;
             y = Copyable(p, "srv", T("Server", "Serveur"), "rtmp://127.0.0.1:" + cfg.RtmpPort + "/live", y, w);
             y = Copyable(p, "lkey", T("Stream key", "Clé de stream"), App.LocalKey, y, w) + 12;
@@ -931,7 +932,7 @@ namespace LightDelay
             {
                 Section(p, T("2. Paste your " + main.Name + " stream key", "2. Collez votre clé de stream " + main.Name), y);
                 y = p.Para(main.HasKey ? T("Saved and encrypted on this PC. Click the box to replace it.", "Enregistrée et chiffrée sur ce PC. Cliquez pour la remplacer.")
-                    : T("LightDelay needs your real key to send the stream on. It is encrypted and stays on this PC.", "LightDelay a besoin de votre vraie clé pour transmettre le flux. Elle est chiffrée et reste sur ce PC."), x, y + 16, pw, 13.5f, Theme.Mute) + 10;
+                    : T("VantixDelay needs your real key to send the stream on. It is encrypted and stays on this PC.", "VantixDelay a besoin de votre vraie clé pour transmettre le flux. Elle est chiffrée et reste sur ce PC."), x, y + 16, pw, 13.5f, Theme.Mute) + 10;
                 bool tw = main.Platform == "twitch";
                 string get = T("Get my Twitch key", "Obtenir ma clé Twitch");
                 float full = Math.Min(784, w - Side - 72), gw = tw ? p.Measure(get, 13, W.Semi) + 30 : -10;
@@ -949,9 +950,9 @@ namespace LightDelay
             Section(p, T("3. Other platforms (optional)", "3. Autres plateformes (facultatif)"), y);
             y = p.Para(T("For YouTube, Kick or TikTok, open Multi-stream and paste their server URL and key.", "Pour YouTube, Kick ou TikTok, ouvrez Multi-stream et collez leur URL et leur clé."), x, y + 16, pw, 13.5f, Theme.Mute) + 22;
             Section(p, T("4. Set a keyframe interval of 2 seconds", "4. Réglez l'intervalle d'images clés à 2 secondes"), y);
-            y = p.Para(T("In OBS under Settings > Output. LightDelay switches on keyframes, so this is the longest you wait for a change.", "Dans OBS, Paramètres > Sortie. LightDelay bascule sur les images clés : c'est donc l'attente maximale."), x, y + 16, pw, 13.5f, Theme.Mute) + 22;
+            y = p.Para(T("In OBS under Settings > Output. VantixDelay switches on keyframes, so this is the longest you wait for a change.", "Dans OBS, Paramètres > Sortie. VantixDelay bascule sur les images clés : c'est donc l'attente maximale."), x, y + 16, pw, 13.5f, Theme.Mute) + 22;
             Section(p, T("5. Go live as usual", "5. Lancez le direct comme d'habitude"), y);
-            y = p.Para(T("Keep LightDelay open while you stream. When you turn a delay on, viewers see the last seconds again. When you turn it off, they skip ahead to live.", "Laissez LightDelay ouvert pendant le direct. À l'activation, les spectateurs revoient les dernières secondes. À la désactivation, ils reviennent au direct."), x, y + 16, pw, 13.5f, Theme.Mute);
+            y = p.Para(T("Keep VantixDelay open while you stream. When you turn a delay on, viewers see the last seconds again. When you turn it off, they skip ahead to live.", "Laissez VantixDelay ouvert pendant le direct. À l'activation, les spectateurs revoient les dernières secondes. À la désactivation, ils reviennent au direct."), x, y + 16, pw, 13.5f, Theme.Mute);
             contentBottom = y + scroll;
         }
 
@@ -1016,16 +1017,16 @@ namespace LightDelay
         void SettingsPage(Painter p, float w)
         {
             float y = Header(p, T("Settings", "Paramètres"), T("Changes are saved right away.", "Les modifications sont enregistrées immédiatement."), w);
-            string restart = T("Applies after LightDelay restarts.", "S'applique après redémarrage de LightDelay.");
+            string restart = T("Applies after VantixDelay restarts.", "S'applique après redémarrage de VantixDelay.");
             y = Number(p, "bufferSeconds", T("Instant buffer, in seconds", "Tampon instantané, en secondes"), T("The longest delay you can switch on without waiting (5 to 600).", "Le délai maximal disponible sans attente (5 à 600)."), cfg.BufferSeconds, y, w);
             y = HotkeyOption(p, y, w);
-            y = Option(p, "ct", T("Keep running when the window is closed", "Continuer quand la fenêtre est fermée"), T("LightDelay stays in the notification area.", "LightDelay reste dans la zone de notification."), cfg.CloseToTray, y, w, delegate { Set("closeToTray", !cfg.CloseToTray); });
+            y = Option(p, "ct", T("Keep running when the window is closed", "Continuer quand la fenêtre est fermée"), T("VantixDelay stays in the notification area.", "VantixDelay reste dans la zone de notification."), cfg.CloseToTray, y, w, delegate { Set("closeToTray", !cfg.CloseToTray); });
             y = Option(p, "au", T("Update automatically", "Mises à jour automatiques"), T("New versions install by themselves, never while you are streaming.", "Les nouvelles versions s'installent seules, jamais pendant un direct."), cfg.AutoUpdate, y, w, delegate { Set("autoUpdate", !cfg.AutoUpdate); if (cfg.AutoUpdate) updater.Poke(); });
             y = UpdateRow(p, y, w);
             y = Number(p, "rtmpPort", T("RTMP port", "Port RTMP"), restart, cfg.RtmpPort, y, w);
             y = Number(p, "httpPort", T("Control port, for the overlay, dock and CLI", "Port de contrôle, pour l'overlay, le dock et la CLI"), restart, cfg.HttpPort, y, w) + 8;
             using (Process me = Process.GetCurrentProcess())
-                p.Text("LightDelay " + App.Version + "   ·   " + T("Memory ", "Mémoire ") + me.PrivateMemorySize64 / 1048576 + " MB   ·   " + T("CPU time ", "Temps CPU ") + me.TotalProcessorTime.TotalSeconds.ToString("0.0") + " s", Side + 36, y + 8, 12.5f, W.Regular, Theme.Dim);
+                p.Text("VantixDelay " + App.Version + "   ·   " + T("Memory ", "Mémoire ") + me.PrivateMemorySize64 / 1048576 + " MB   ·   " + T("CPU time ", "Temps CPU ") + me.TotalProcessorTime.TotalSeconds.ToString("0.0") + " s", Side + 36, y + 8, 12.5f, W.Regular, Theme.Dim);
             contentBottom = y + 20 + scroll;
         }
 

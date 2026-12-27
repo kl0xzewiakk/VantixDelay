@@ -7,7 +7,7 @@ using System.Drawing.Text;
 using System.Globalization;
 using System.Runtime.InteropServices;
 
-namespace LightDelay
+namespace VantixDelay
 {
     static class Theme
     {

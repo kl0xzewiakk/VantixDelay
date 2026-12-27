@@ -1,4 +1,4 @@
-# Captures only the LightDelay window (never the rest of the desktop).
+# Captures only the VantixDelay window (never the rest of the desktop).
 param([int]$ProcessId, [string]$Out, [int]$X = -1, [int]$Y = -1)  # X, Y: optional click before the capture
 Add-Type -AssemblyName System.Drawing
 Add-Type @'

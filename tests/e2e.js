@@ -4,13 +4,13 @@
 const net = require('net'), http = require('http'), fs = require('fs'), path = require('path'), assert = require('assert');
 const { spawn } = require('child_process');
 const fakes = require('./fakes'), platform = fakes.platform, obs = x => fakes.obs({ port: RTMP, ...x });
-const exe = path.join(process.env.LIGHTDELAY_DIST || path.join(__dirname, '..', 'dist'), 'ldelay.exe');
+const exe = path.join(process.env.VANTIXDELAY_DIST || path.join(__dirname, '..', 'dist'), 'vdelay.exe');
 const GROUPS = 4, group = +process.argv[2] || 0;
 const RTMP = 19350 + group, HTTP = 17788 + group, PA = 19400 + group * 10, PB = PA + 1, sleep = ms => new Promise(r => setTimeout(r, ms));
 const work = path.join(__dirname, '..', '.test-work'); fs.mkdirSync(work, { recursive: true });
 const home = group ? fs.mkdtempSync(path.join(work, 'test-')) : '';
 if (group) fakes.profile(home, RTMP, HTTP);
-const env = { ...process.env, LIGHTDELAY_HOME: home };
+const env = { ...process.env, VANTIXDELAY_HOME: home };
 // Asynchronous on purpose: blocking here would freeze the fake OBS and punch holes in its stream.
 const cli = (args, input) => new Promise(r => { const c = spawn(exe, args, { env }); let out = '', err = ''; c.stdout.on('data', d => out += d); c.stderr.on('data', d => err += d); c.on('close', code => r({ code, out: out.trim(), err: err.trim() })); c.stdin.end(input || ''); });
 const status = async () => JSON.parse((await cli(['status', '--json'])).out);
@@ -82,8 +82,8 @@ test(3, 'stopping OBS plays out the delayed part, then ends', async () => {
 test(4, 'a stream can start already delayed, with 5-hour timestamps', async () => {
   o.stop(); await sleep(700); await cli(['set', '4']); A.frames = []; const c = A.connects, x = await obs({ t0: 18000000 }); await sleep(2000); assert.equal(A.connects, c, 'connected too early'); await sleep(4000); near(lag(x, A), 4, 0.15, 'lag'); assert.equal(A.frames[0].n, 0); continuous(A, 'A'); await cli(['live']); await sleep(1500); x.stop(); await sleep(500);
 });
-test(3, 'a missing stream key is explained, and the LightDelay key never leaves this PC', async () => {
-  A.keys.length = 0; const c = A.connects, x = await obs({ key: 'lightdelay-local-key' }); await sleep(1500); let t = (await status()).destinations.find(d => d.id === 'twitch'); assert.equal(A.connects, c); assert.match(t.error, /No stream key/);
+test(3, 'a missing stream key is explained, and the VantixDelay key never leaves this PC', async () => {
+  A.keys.length = 0; const c = A.connects, x = await obs({ key: 'lightdelay-local-key' /* the name before 1.2.3 */ }); await sleep(1500); let t = (await status()).destinations.find(d => d.id === 'twitch'); assert.equal(A.connects, c); assert.match(t.error, /No stream key/);
   await cli(['dest', 'edit', 'twitch', '--key-stdin'], 'saved-key\n'); await sleep(1500); t = (await status()).destinations.find(d => d.id === 'twitch'); assert.equal(t.state, 'live'); assert.deepEqual(A.keys, ['saved-key']); await cli(['live']); await sleep(1500); x.stop(); await sleep(500);
 });
 test(4, 'control API refuses other sites', async () => {
@@ -92,7 +92,7 @@ test(4, 'control API refuses other sites', async () => {
 test(4, 'garbage on the RTMP port does not hurt', async () => {
   for (let i = 0; i < 5; i++) { const s = net.connect(RTMP, '127.0.0.1'); s.on('error', () => {}); s.write(Buffer.concat([Buffer.from([3]), Buffer.alloc(3072, 0xff), Buffer.alloc(5000, 0x9b * i & 255)])); await sleep(60); s.destroy(); } assert.equal((await status()).state, 'offline');
 });
-test(0, 'ldelay stop quits the app', async () => { const x = new Promise(r => daemon.once('exit', r)); assert.equal((await cli(['stop'])).code, 0); await x; assert.equal((await cli(['status'])).code, 3); });
+test(0, 'vdelay stop quits the app', async () => { const x = new Promise(r => daemon.once('exit', r)); assert.equal((await cli(['stop'])).code, 0); await x; assert.equal((await cli(['status'])).code, 3); });
 
 (async () => {
   if (!group) {

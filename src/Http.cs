@@ -7,7 +7,7 @@ using System.Reflection;
 using System.Text;
 using System.Threading;
 
-namespace LightDelay
+namespace VantixDelay
 {
     /// <summary>Loopback-only HTTP server for the overlay, the OBS dock, the CLI and Stream Deck.</summary>
     sealed class HttpServer

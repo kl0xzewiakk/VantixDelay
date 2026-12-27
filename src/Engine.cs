@@ -7,7 +7,7 @@ using System.Net.Sockets;
 using System.Runtime;
 using System.Threading;
 
-namespace LightDelay
+namespace VantixDelay
 {
     static class Clock
     {
@@ -43,7 +43,7 @@ namespace LightDelay
         public Dictionary<string, object> ToJson(Config c)
         {
             var d = new Dictionary<string, object>();
-            d["app"] = "LightDelay"; d["version"] = App.Version;
+            d["app"] = "VantixDelay"; d["version"] = App.Version;
             d["state"] = State; d["mode"] = Mode; d["error"] = Error; d["streaming"] = Streaming;
             d["target"] = Target; d["current"] = Current; d["remaining"] = Remaining; d["lastDelay"] = LastDelay;
             d["bufferSeconds"] = BufferSeconds; d["buffered"] = Buffered;
@@ -89,7 +89,7 @@ namespace LightDelay
         {
             try
             {
-                // Loopback only: nothing on the network can publish to or read from LightDelay.
+                // Loopback only: nothing on the network can publish to or read from VantixDelay.
                 listener = new TcpListener(IPAddress.Loopback, Cfg.RtmpPort);
                 listener.ExclusiveAddressUse = true;
                 listener.Start(4);
@@ -164,12 +164,12 @@ namespace LightDelay
                             c.Command(1, new ByteBuf(256).Str("onStatus").Num(0).Null().Obj()
                                 .Prop("level").Str(ok ? "status" : "error")
                                 .Prop("code").Str(ok ? "NetStream.Publish.Start" : "NetStream.Publish.BadName")
-                                .Prop("description").Str(ok ? "Publishing" : "LightDelay is already receiving a stream").EndObj());
+                                .Prop("description").Str(ok ? "Publishing" : "VantixDelay is already receiving a stream").EndObj());
                             if (!ok) return;
                             t.ReceiveTimeout = 0;
                         }
                         else if (cmd == "FCUnpublish" || cmd == "deleteStream" || cmd == "closeStream") { if (s != null) return; }
-                        else if (cmd == "play") return; // LightDelay only accepts publishers
+                        else if (cmd == "play") return; // VantixDelay only accepts publishers
                     }
                     else if (s != null) Media(s, m);
                 }
@@ -186,7 +186,7 @@ namespace LightDelay
 
         Session Begin(string key)
         {
-            if (key == App.LocalKey) key = ""; // never forwarded to a platform
+            if (key == App.LocalKey || key == App.OldLocalKey) key = ""; // never forwarded to a platform
             Session old, fresh;
             lock (Gate)
             {

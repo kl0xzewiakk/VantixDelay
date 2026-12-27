@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 
-namespace LightDelay
+namespace VantixDelay
 {
     /// <summary>Tiny JSON reader/writer. Avoids loading System.Web.Extensions just for a config file.</summary>
     static class Json

@@ -2,7 +2,7 @@ using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 
-namespace LightDelay
+namespace VantixDelay
 {
     /// <summary>Draws the overlay's pill inside the app. Keep the look in step with web/overlay.html.</summary>
     static class OverlayArt

@@ -1,6 +1,6 @@
-# Draws assets/lightdelay.ico (a purple bolt) so the icon has no binary-only source.
+# Draws assets/vantixdelay.ico (a purple bolt) so the icon has no binary-only source.
 Add-Type -AssemblyName System.Drawing
-$out = Join-Path $PSScriptRoot '..\assets\lightdelay.ico'
+$out = Join-Path $PSScriptRoot '..\assets\vantixdelay.ico'
 $pts = @(13.6,1.5, 3.5,13.8, 9.8,13.8, 8.6,22.5, 20.5,9.3, 13.3,9.3)
 $pngs = foreach ($s in 16,24,32,48,64,256) {
     $b = New-Object Drawing.Bitmap $s,$s

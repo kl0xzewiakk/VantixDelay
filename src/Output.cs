@@ -6,7 +6,7 @@ using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Threading;
 
-namespace LightDelay
+namespace VantixDelay
 {
     /// <summary>
     /// Sends one session to one platform, <see cref="Applied"/> milliseconds behind live.
@@ -202,7 +202,7 @@ namespace LightDelay
             c.UseLargeChunks();
             var o = new ByteBuf(512).Str("connect").Num(1).Obj()
                 .Prop("app").Str(u.App).Prop("type").Str("nonprivate")
-                .Prop("flashVer").Str("FMLE/3.0 (compatible; LightDelay)")
+                .Prop("flashVer").Str("FMLE/3.0 (compatible; VantixDelay)")
                 .Prop("tcUrl").Str(u.TcUrl);
             if (session.Enhanced)
             {
