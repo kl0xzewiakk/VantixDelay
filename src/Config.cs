@@ -43,7 +43,7 @@ namespace LightDelay
         public string Mode = "instant";
         public int BufferSeconds = 60, LastDelay = 30;
         public string Lang = "en";
-        public bool CloseToTray, Hotkeys;
+        public bool CloseToTray, Hotkeys, AutoUpdate = true;
         public string OverlayTheme = "dark", OverlayPosition = "top-right";
         public bool OverlayShowLive = true, OverlayPopup = true;
         public List<Destination> Destinations = new List<Destination>();
@@ -98,6 +98,7 @@ namespace LightDelay
             c.Lang = Json.Str(d, "lang", "en") == "fr" ? "fr" : "en";
             c.CloseToTray = Json.Bool(d, "closeToTray", false);
             c.Hotkeys = Json.Bool(d, "hotkeys", false);
+            c.AutoUpdate = Json.Bool(d, "autoUpdate", true);
             c.OverlayTheme = OneOf(Json.Str(d, "overlayTheme", "dark"), Themes);
             c.OverlayPosition = OneOf(Json.Str(d, "overlayPosition", "top-right"), Positions);
             c.OverlayShowLive = Json.Bool(d, "overlayShowLive", true);
@@ -163,7 +164,7 @@ namespace LightDelay
             var d = new Dictionary<string, object>();
             d["rtmpPort"] = RtmpPort; d["httpPort"] = HttpPort; d["mode"] = Mode;
             d["bufferSeconds"] = BufferSeconds; d["lastDelay"] = LastDelay; d["lang"] = Lang;
-            d["closeToTray"] = CloseToTray; d["hotkeys"] = Hotkeys;
+            d["closeToTray"] = CloseToTray; d["hotkeys"] = Hotkeys; d["autoUpdate"] = AutoUpdate;
             d["overlayTheme"] = OverlayTheme; d["overlayPosition"] = OverlayPosition;
             d["overlayShowLive"] = OverlayShowLive; d["overlayPopup"] = OverlayPopup;
             d["destinations"] = list;
@@ -239,6 +240,7 @@ namespace LightDelay
                     case "httpPort": HttpPort = Range(d, k, 1, 65535); break;
                     case "closeToTray": CloseToTray = Flag(d, k); break;
                     case "hotkeys": Hotkeys = Flag(d, k); break;
+                    case "autoUpdate": AutoUpdate = Flag(d, k); break;
                     case "overlayShowLive": OverlayShowLive = Flag(d, k); break;
                     case "overlayPopup": OverlayPopup = Flag(d, k); break;
                     default: throw new ArgumentException("Unknown setting '" + k + "'.");

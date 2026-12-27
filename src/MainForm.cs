@@ -15,14 +15,27 @@ namespace LightDelay
     {
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
 
+        /// <summary>One instance per settings folder.</summary>
+        static string MutexName
+        {
+            get
+            {
+                string h = Environment.GetEnvironmentVariable("LIGHTDELAY_HOME");
+                return "LightDelay.SingleInstance" + (string.IsNullOrEmpty(h) ? "" : "." + h.ToLowerInvariant().GetHashCode());
+            }
+        }
+
         [STAThread]
         static int Main(string[] args)
         {
             // "LightDelay.exe toggle" runs a CLI command without a console window: handy for Stream Deck and shortcuts.
-            if (args.Length > 0 && args[0] != "--tray") return Cli.Run(args);
+            bool tray = Array.IndexOf(args, "--tray") >= 0, updated = Array.IndexOf(args, "--updated") >= 0;
+            if (args.Length > 0 && !tray && !updated) return Cli.Run(args);
             bool first;
-            using (var m = new Mutex(true, "LightDelay.SingleInstance", out first))
+            using (var m = new Mutex(true, MutexName, out first))
             {
+                // After an update the previous version needs a moment to close.
+                if (!first && updated) try { first = m.WaitOne(20000); } catch (AbandonedMutexException) { first = true; }
                 Config cfg;
                 try { cfg = Config.Load(); }
                 catch (Exception e) { MessageBox.Show(e.Message, "LightDelay", MessageBoxButtons.OK, MessageBoxIcon.Error); return 1; }
@@ -34,7 +47,7 @@ namespace LightDelay
                 if (Environment.OSVersion.Version.Major < 10) SetProcessDPIAware();
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new MainForm(cfg, args.Length > 0));
+                Application.Run(new MainForm(cfg, tray, updated));
                 return 0;
             }
         }
@@ -66,15 +79,21 @@ namespace LightDelay
         Action<string> commit;
         bool quitting, startHidden, hotkeysOn, hotkeyFailed;
         int refreshQueued;
+        readonly Updater updater;
+        readonly bool justUpdated;
+        volatile bool inUse;
 
-        public MainForm(Config c, bool hidden)
+        public MainForm(Config c, bool hidden, bool updated)
         {
+            justUpdated = updated;
             cfg = c;
             startHidden = hidden;
             engine = new Engine(c);
             http = new HttpServer(engine);
             http.OnShow = delegate { Post(Reveal); };
             http.OnQuit = delegate { Post(Quit); };
+            // Don't pull the window away from someone using it, except right after they opened it.
+            updater = new Updater(engine, delegate { return !inUse || Clock.Now < 25000; }, delegate { Post(Relaunch); });
             Text = "LightDelay";
             BackColor = Theme.Main;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Opaque, true);
@@ -114,6 +133,8 @@ namespace LightDelay
                 engine.Start();
                 http.Start();
                 Refresh2();
+                updater.Start();
+                if (justUpdated) Toast(T("Updated to version ", "Mis à jour vers la version ") + App.Version);
             }
             ApplyHotkeys();
         }
@@ -132,6 +153,17 @@ namespace LightDelay
             tray.Visible = false;
             Refresh2();
         }
+
+        void Relaunch()
+        {
+            var i = new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, "--updated" + (Visible ? "" : " --tray")) { UseShellExecute = true }; // false would hand our open ports to the new copy
+            if (WindowState == FormWindowState.Minimized) i.WindowStyle = ProcessWindowStyle.Minimized;
+            Process.Start(i);
+            Quit();
+        }
+
+        protected override void OnActivated(EventArgs e) { base.OnActivated(e); inUse = true; }
+        protected override void OnDeactivate(EventArgs e) { base.OnDeactivate(e); inUse = false; }
 
         void Quit() { quitting = true; Close(); }
 
@@ -456,7 +488,16 @@ namespace LightDelay
             return v.ToString(v < 100 ? "0.0" : "0", System.Globalization.CultureInfo.InvariantCulture) + " " + u[i];
         }
 
-        string Problem { get { return snap.Error.Length > 0 ? snap.Error : http.Error; } }
+        string Problem
+        {
+            get
+            {
+                if (snap.Error.Length > 0) return snap.Error;
+                if (http.Error.Length > 0) return http.Error;
+                foreach (DestStatus d in snap.Destinations) if (d.Enabled && d.Error.Length > 0) return d.Name + ": " + d.Error;
+                return "";
+            }
+        }
 
         void Dashboard(Painter p, float w, float h)
         {
@@ -751,13 +792,34 @@ namespace LightDelay
             float x = Side + 36, pw = Math.Min(760, w - Side - 72);
             float y = Header(p, T("Setup", "Installation"), T("You only do this once.", "À faire une seule fois."), w);
             Section(p, T("1. Point OBS at LightDelay", "1. Dirigez OBS vers LightDelay"), y);
-            y = p.Para(T("In OBS open Settings > Stream, set Service to Custom, and paste this server. Keep your platform's stream key in the Stream Key box.", "Dans OBS, ouvrez Paramètres > Flux, choisissez Personnalisé et collez ce serveur. Gardez la clé de stream de votre plateforme."), x, y + 16, pw, 13.5f, Theme.Mute) + 6;
-            y = Copyable(p, "srv", T("Server", "Serveur"), "rtmp://127.0.0.1:" + cfg.RtmpPort + "/live", y, w) + 12;
-            Section(p, T("2. Choose where it goes", "2. Choisissez la destination"), y);
-            y = p.Para(T("Twitch is on by default and uses the key from OBS. For other platforms open Multi-stream and paste their server URL and key.", "Twitch est activé par défaut avec la clé d'OBS. Pour les autres plateformes, ouvrez Multi-stream et collez leur URL et leur clé."), x, y + 16, pw, 13.5f, Theme.Mute) + 22;
-            Section(p, T("3. Set a keyframe interval of 2 seconds", "3. Réglez l'intervalle d'images clés à 2 secondes"), y);
+            y = p.Para(T("In OBS open Settings > Stream, set Service to Custom, and copy in this server and key.", "Dans OBS, ouvrez Paramètres > Flux, choisissez Personnalisé et copiez ce serveur et cette clé."), x, y + 16, pw, 13.5f, Theme.Mute) + 6;
+            y = Copyable(p, "srv", T("Server", "Serveur"), "rtmp://127.0.0.1:" + cfg.RtmpPort + "/live", y, w);
+            y = Copyable(p, "lkey", T("Stream key", "Clé de stream"), App.LocalKey, y, w) + 12;
+            DestStatus main = snap.Destinations.Find(delegate(DestStatus d) { return d.Platform == "twitch" && d.Enabled; }) ?? snap.Destinations.Find(delegate(DestStatus d) { return d.Enabled; });
+            if (main != null)
+            {
+                Section(p, T("2. Paste your " + main.Name + " stream key", "2. Collez votre clé de stream " + main.Name), y);
+                y = p.Para(main.HasKey ? T("Saved and encrypted on this PC. Click the box to replace it.", "Enregistrée et chiffrée sur ce PC. Cliquez pour la remplacer.")
+                    : T("LightDelay needs your real key to send the stream on. It is encrypted and stays on this PC.", "LightDelay a besoin de votre vraie clé pour transmettre le flux. Elle est chiffrée et reste sur ce PC."), x, y + 16, pw, 13.5f, Theme.Mute) + 10;
+                bool tw = main.Platform == "twitch";
+                string get = T("Get my Twitch key", "Obtenir ma clé Twitch");
+                float full = Math.Min(784, w - Side - 72), gw = tw ? p.Measure(get, 13, W.Semi) + 30 : -10;
+                Field(p, "setupkey", main.HasKey ? "••••••••••••" : T("Click to paste your stream key", "Cliquez pour coller votre clé de stream"), !main.HasKey, "", true,
+                    R(x, y, full - gw - 10, 42), delegate(string s) { if (s.Trim().Length > 0 && Change("op", "edit", "id", main.Id, "key", s)) Toast(T("Stream key saved", "Clé de stream enregistrée")); });
+                if (tw)
+                {
+                    RectangleF b = R(x + full - gw, y, gw, 42);
+                    p.Box(b, 9, Theme.Select, hot == "getkey" ? Theme.Accent : Color.FromArgb(84, 70, 146));
+                    p.Text(get, b.X + gw / 2, y + 21, 13, W.Semi, Theme.Text, 0);
+                    On(b, "getkey", delegate { Process.Start("https://dashboard.twitch.tv/settings/stream"); });
+                }
+                y += 42 + 26;
+            }
+            Section(p, T("3. Other platforms (optional)", "3. Autres plateformes (facultatif)"), y);
+            y = p.Para(T("For YouTube, Kick or TikTok, open Multi-stream and paste their server URL and key.", "Pour YouTube, Kick ou TikTok, ouvrez Multi-stream et collez leur URL et leur clé."), x, y + 16, pw, 13.5f, Theme.Mute) + 22;
+            Section(p, T("4. Set a keyframe interval of 2 seconds", "4. Réglez l'intervalle d'images clés à 2 secondes"), y);
             y = p.Para(T("In OBS under Settings > Output. LightDelay switches on keyframes, so this is the longest you wait for a change.", "Dans OBS, Paramètres > Sortie. LightDelay bascule sur les images clés : c'est donc l'attente maximale."), x, y + 16, pw, 13.5f, Theme.Mute) + 22;
-            Section(p, T("4. Go live as usual", "4. Lancez le direct comme d'habitude"), y);
+            Section(p, T("5. Go live as usual", "5. Lancez le direct comme d'habitude"), y);
             y = p.Para(T("Keep LightDelay open while you stream. When you turn a delay on, viewers see the last seconds again. When you turn it off, they skip ahead to live.", "Laissez LightDelay ouvert pendant le direct. À l'activation, les spectateurs revoient les dernières secondes. À la désactivation, ils reviennent au direct."), x, y + 16, pw, 13.5f, Theme.Mute);
             contentBottom = y + scroll;
         }
@@ -800,6 +862,7 @@ namespace LightDelay
             y = Number(p, "bufferSeconds", T("Instant buffer, in seconds", "Tampon instantané, en secondes"), T("The longest delay you can switch on without waiting (5 to 600).", "Le délai maximal disponible sans attente (5 à 600)."), cfg.BufferSeconds, y, w);
             y = HotkeyOption(p, y, w);
             y = Option(p, "ct", T("Keep running when the window is closed", "Continuer quand la fenêtre est fermée"), T("LightDelay stays in the notification area.", "LightDelay reste dans la zone de notification."), cfg.CloseToTray, y, w, delegate { Set("closeToTray", !cfg.CloseToTray); });
+            y = Option(p, "au", T("Update automatically", "Mises à jour automatiques"), T("New versions install by themselves, never while you are streaming.", "Les nouvelles versions s'installent seules, jamais pendant un direct."), cfg.AutoUpdate, y, w, delegate { Set("autoUpdate", !cfg.AutoUpdate); if (cfg.AutoUpdate) updater.Poke(); });
             y = Number(p, "rtmpPort", T("RTMP port", "Port RTMP"), restart, cfg.RtmpPort, y, w);
             y = Number(p, "httpPort", T("Control port, for the overlay, dock and CLI", "Port de contrôle, pour l'overlay, le dock et la CLI"), restart, cfg.HttpPort, y, w) + 8;
             using (Process me = Process.GetCurrentProcess())

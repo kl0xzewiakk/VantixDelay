@@ -1,6 +1,12 @@
 // A fake OBS and a fake platform, written independently of the C# RTMP code.
 'use strict';
-const net = require('net');
+const net = require('net'), fs = require('fs'), path = require('path');
+
+// Written before any command runs: a profile on the default port could otherwise reach the user's own running app.
+function profile(home, rtmpPort, httpPort, dests = ['twitch', 'tiktok', 'kick']) {
+  fs.mkdirSync(home, { recursive: true });
+  fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({ rtmpPort, httpPort, destinations: dests.map(id => ({ id, platform: id, url: '', enabled: id === 'twitch' })) }));
+}
 
 // ---- AMF0 / chunks ----
 const str = s => { const b = Buffer.from(s), h = Buffer.alloc(3); h[0] = 2; h.writeUInt16BE(b.length, 1); return Buffer.concat([h, b]); };
@@ -68,7 +74,7 @@ function platform(port, { reject } = {}) {
 }
 
 // ---- fake OBS: 30 fps, 1 s keyframes ----
-async function obs({ port, fps = 30, gop = 30, kbps = 800, t0 = 0 } = {}) {
+async function obs({ port, key = 'obs-key', fps = 30, gop = 30, kbps = 800, t0 = 0 } = {}) {
   const s = net.connect(port, '127.0.0.1'); s.on('error', () => {}); let stage = 0, buf = Buffer.alloc(0), wait = {}; const o = { sent: {}, n: 0, stall: 0 };
   const rd = new Reader((t, ts, m) => { if (t === 20) { const c = cmdName(m); if (wait[c]) wait[c](m); } });
   const until = c => new Promise(r => { wait[c] = r; });
@@ -77,7 +83,7 @@ async function obs({ port, fps = 30, gop = 30, kbps = 800, t0 = 0 } = {}) {
   s.write(chunk(2, 1, 0, 0, Buffer.from([0, 0, 16, 0]), 128)); const w = (id, t, ts, sid, b) => s.write(chunk(id, t, ts, sid, b, 4096));
   let r = until('_result'); w(3, 20, 0, 0, Buffer.concat([str('connect'), num(1), obj({ app: 'live', tcUrl: 'rtmp://127.0.0.1/live' })])); await r;
   r = until('_result'); w(3, 20, 0, 0, Buffer.concat([str('createStream'), num(4), NUL])); await r;
-  r = until('onStatus'); w(8, 20, 0, 1, Buffer.concat([str('publish'), num(5), NUL, str('obs-key'), str('live')])); const reply = await r;
+  r = until('onStatus'); w(8, 20, 0, 1, Buffer.concat([str('publish'), num(5), NUL, str(key), str('live')])); const reply = await r;
   o.rejected = reply.includes('BadName'); if (o.rejected) { s.destroy(); return o; }
   w(4, 18, 0, 1, Buffer.concat([str('@setDataFrame'), str('onMetaData'), obj({ width: 1920 })]));
   w(4, 8, t0, 1, Buffer.from([0xaf, 0, 0x12, 0x10])); w(4, 9, t0, 1, Buffer.from([0x17, 0, 0, 0, 0, 1]));
@@ -92,4 +98,4 @@ async function obs({ port, fps = 30, gop = 30, kbps = 800, t0 = 0 } = {}) {
   o.stop = () => { clearInterval(timer); w(3, 20, 0, 0, Buffer.concat([str('deleteStream'), num(6), NUL, num(1)])); s.end(); };
   return o;
 }
-module.exports = { obs, platform };
+module.exports = { obs, platform, profile };

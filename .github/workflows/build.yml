@@ -10,6 +10,7 @@ jobs:
       - run: ./build.ps1
         shell: powershell
       - run: node tests/e2e.js
+      - run: node tests/update.js
   install:
     runs-on: windows-latest
     strategy:
@@ -30,3 +31,27 @@ jobs:
           $p = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';'
           if (@($p -like '*\Programs\LightDelay').Count -ne 1) { throw 'PATH entry missing or duplicated' }
           if (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'LightDelay.lnk'))) { throw 'No shortcut' }
+  # Publishes a release when src/Version.cs has a version that is not released yet.
+  release:
+    needs: [build, install]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    concurrency: release
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          if ((Get-Content -Raw src/Version.cs) -notmatch 'Version = "(\d+\.\d+\.\d+)"') { throw 'No version in src/Version.cs' }
+          $v = $Matches[1]
+          $tags = gh release list --limit 200 --json tagName --jq '.[].tagName'
+          if ($LASTEXITCODE) { throw 'Could not list releases' }
+          if ($tags -contains "v$v") { Write-Host "v$v is already released"; exit 0 }
+          powershell -File build.ps1
+          if ($LASTEXITCODE) { throw 'Build failed' }
+          Compress-Archive dist/LightDelay.exe, dist/ldelay.exe, README.md, LICENSE "LightDelay-$v-win64.zip"
+          gh release create "v$v" "LightDelay-$v-win64.zip" --target $env:GITHUB_SHA --title "LightDelay $v" --generate-notes
+          if ($LASTEXITCODE) { throw 'Release failed' }

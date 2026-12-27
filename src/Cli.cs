@@ -283,7 +283,7 @@ Exit codes: 0 ok, 1 invalid request, 2 bad usage, 3 not running
             Config c = Config.Load();
             var d = new Dictionary<string, object>();
             d["mode"] = c.Mode; d["bufferSeconds"] = c.BufferSeconds; d["rtmpPort"] = c.RtmpPort; d["httpPort"] = c.HttpPort;
-            d["lang"] = c.Lang; d["closeToTray"] = c.CloseToTray; d["hotkeys"] = c.Hotkeys;
+            d["lang"] = c.Lang; d["closeToTray"] = c.CloseToTray; d["hotkeys"] = c.Hotkeys; d["autoUpdate"] = c.AutoUpdate;
             d["overlayTheme"] = c.OverlayTheme; d["overlayPosition"] = c.OverlayPosition;
             d["overlayShowLive"] = c.OverlayShowLive; d["overlayPopup"] = c.OverlayPopup;
             if (json) { Out.WriteLine(Json.Write(d)); return 0; }

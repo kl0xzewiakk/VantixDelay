@@ -28,7 +28,7 @@ namespace LightDelay
         TcpClient tcp;
 
         public readonly string Id;
-        readonly string url, key;
+        readonly string url, key, platform;
 
         // Guarded by engine.Gate
         public long Applied, Target;
@@ -40,7 +40,7 @@ namespace LightDelay
         public Output(Engine e, Session s, Destination d, long target)
         {
             engine = e; session = s; buf = s.Buf;
-            Id = d.Id; url = d.Url;
+            Id = d.Id; url = d.Url; platform = d.Platform;
             key = d.Key.Length > 0 ? d.Key : s.Key;
             Applied = Target = target;
         }
@@ -107,6 +107,7 @@ namespace LightDelay
                 try
                 {
                     if (!WaitForFirstKeyframe()) break;
+                    if (key.Length == 0 && platform != "custom") throw new InvalidDataException("No stream key. Paste your platform key in Setup.");
                     SetState("connecting", "");
                     conn = Connect();
                     connectedAt = Clock.Now;

@@ -15,12 +15,6 @@ namespace LightDelay
         public static long Now { get { return sw.ElapsedMilliseconds; } }
     }
 
-    static class App
-    {
-        public const string Version = "1.0.0";
-        public const string Repo = "https://github.com/kl0xzewiakk/LightDelay";
-    }
-
     sealed class Session
     {
         public string Key;
@@ -80,6 +74,8 @@ namespace LightDelay
         public long BytesOut;
         long bytesIn;
         int target;
+        bool updating;
+        long idleSince = -3600000;
         Session cur;
         TcpListener listener;
         string listenError = "";
@@ -187,11 +183,12 @@ namespace LightDelay
 
         Session Begin(string key)
         {
+            if (key == App.LocalKey) key = ""; // never forwarded to a platform
             Session old, fresh;
             lock (Gate)
             {
                 old = cur;
-                if (old != null && !old.Ended) return null;
+                if (updating || old != null && !old.Ended) return null;
                 cur = fresh = new Session { Key = key, StartedAt = Clock.Now, Buf = new MediaBuffer(32) };
                 bytesIn = BytesOut = 0;
                 if (old != null) { foreach (Output o in old.Outputs) o.Stop(); old.Outputs.Clear(); old.Buf.Dispose(); }
@@ -228,6 +225,7 @@ namespace LightDelay
             s.Buf.Dispose();
             if (cur != s) return;
             cur = null;
+            idleSince = Clock.Now;
             GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
             ThreadPool.QueueUserWorkItem(delegate { GC.Collect(); });
         }
@@ -283,6 +281,17 @@ namespace LightDelay
             foreach (Output o in s.Outputs) k = Math.Max(k, Math.Max(o.Applied, o.Target));
             return k + 10000;
         }
+
+        // ---- automatic updates ----
+
+        public bool AutoUpdate { get { lock (Gate) return Cfg.AutoUpdate; } }
+
+        /// <summary>True when nothing is streaming, nothing is still playing out and no delay is set for the next stream.</summary>
+        public bool IdleFor(int ms) { lock (Gate) return cur == null && target == 0 && Clock.Now - idleSince >= ms; }
+
+        /// <summary>Checks for idle and blocks new streams in one step, so a stream can never start in the middle of an update.</summary>
+        public bool HoldForUpdate(int ms) { lock (Gate) return updating = IdleFor(ms); }
+        public void ReleaseHold() { lock (Gate) updating = false; }
 
         // ---- control surface (GUI, HTTP API, hotkeys) ----
 

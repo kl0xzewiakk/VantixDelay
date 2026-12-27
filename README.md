@@ -7,7 +7,7 @@ Add, change or remove stream delay while you are live, without restarting OBS. L
 - **Instant:** a delay is on, or off, at the next keyframe. The stream never disconnects.
 - **Several platforms at once:** Twitch, YouTube, Kick, TikTok or any RTMP/RTMPS server. Keep some always live if you like.
 - **OBS overlay and dock**, Stream Deck commands and global hotkeys.
-- **Private:** it only listens on your own PC. There is no account and no telemetry, and saved stream keys are encrypted for your Windows user.
+- **Private:** it only listens on your own PC. There is no account and no telemetry (only the update check contacts GitHub), and saved stream keys are encrypted for your Windows user.
 
 ## Install
 
@@ -23,9 +23,15 @@ Then open the app:
 ldelay start
 ```
 
-This installs LightDelay for your user in `%LOCALAPPDATA%\Programs\LightDelay`, checks the download, adds `ldelay` to your PATH and creates a Start menu shortcut. It needs 64-bit Windows 10 or 11, and no administrator rights. Run the same command again to update.
+This installs LightDelay for your user in `%LOCALAPPDATA%\Programs\LightDelay`, checks the download, adds `ldelay` to your PATH and creates a Start menu shortcut. It needs 64-bit Windows 10 or 11, and no administrator rights. LightDelay then keeps itself up to date.
 
 Prefer to do it by hand? Download the zip from [Releases](https://github.com/kl0xzewiakk/LightDelay/releases) and extract it to a permanent folder. The app is not code-signed, so Windows may show a SmartScreen warning the first time.
+
+## Updates
+
+LightDelay checks GitHub for a new release when it opens and every 6 hours. It verifies the download, installs it and reopens itself. It never does this while you are streaming, while the delayed end of a stream is still playing, within a minute after a stream, or while a delay is set for your next stream. It also waits while you are using the window.
+
+Turn it off under **Settings > Update automatically** or with `ldelay config autoUpdate false`. Version 1.0.0 has no updater, so run the install command once to get past it. `ldelay run` (no window) does not update itself.
 
 ## Resource use
 
@@ -41,10 +47,11 @@ Sending video always takes a little CPU, so it is close to zero while streaming,
 
 ## Set up OBS
 
-1. **Settings > Stream:** choose *Custom*, and set the server to `rtmp://127.0.0.1:1935/live`. Keep your Twitch stream key in the Stream Key box.
-2. **Settings > Output:** set the keyframe interval to 2 s. That is the longest you wait for a change.
-3. For other platforms, open **Multi-stream** in LightDelay and paste their server URL and key.
-4. Optional: add `http://127.0.0.1:7788/overlay` as a 1920x1080 Browser Source, and `http://127.0.0.1:7788/` as a Custom Browser Dock.
+1. **Settings > Stream:** choose *Custom*, and set the server to `rtmp://127.0.0.1:1935/live` and the stream key to `lightdelay-local-key`. Both have a copy button under **Setup** in LightDelay.
+2. **Your Twitch key:** paste it in LightDelay under **Setup**. (Putting it straight in the Stream Key box in OBS also works.)
+3. **Settings > Output:** set the keyframe interval to 2 s. That is the longest you wait for a change.
+4. For other platforms, open **Multi-stream** in LightDelay and paste their server URL and key.
+5. Optional: add `http://127.0.0.1:7788/overlay` as a 1920x1080 Browser Source, and `http://127.0.0.1:7788/` as a Custom Browser Dock.
 
 When a delay turns on, viewers see the last seconds again. When it turns off, they skip ahead to live. If you set a delay before going live, your channel starts that much later, so nothing is shown early.
 
@@ -74,6 +81,10 @@ node tests/e2e.js
 ```
 
 The build uses the C# compiler that ships with Windows. The tests need Node.js.
+
+### Publish an update
+
+Change `Version` in [src/Version.cs](src/Version.cs) and push to `main`. When the tests pass, GitHub publishes the release and everyone's app updates itself. Pushes that keep the same version only run the tests.
 
 ## Limits
 
