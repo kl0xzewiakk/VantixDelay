@@ -65,7 +65,7 @@ namespace VantixDelay
         [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr h, int id);
         [DllImport("user32.dll")] static extern int GetDpiForWindow(IntPtr h);
 
-        sealed class Hit { public RectangleF R; public string Id; public Action Click; public bool Text; }
+        sealed class Hit { public RectangleF R; public string Id; public Action Click; public Action<float> Drag; public bool Text; }
 
         readonly Engine engine;
         readonly HttpServer http;
@@ -75,6 +75,8 @@ namespace VantixDelay
         readonly NotifyIcon tray;
         Snapshot snap;
         Bitmap backdrop;
+        Action<float> drag; // the slider being held
+        string dragId = "";
         string page = "dashboard", hot = "", toast = "";
         long toastUntil;
         float scale = 1, scroll, contentBottom;
@@ -242,6 +244,7 @@ namespace VantixDelay
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
+            if (drag != null) { drag(e.X / scale); return; }
             Hit h = At(e.Location);
             string id = h == null ? "" : h.Id;
             if (id == hot) return;
@@ -257,7 +260,21 @@ namespace VantixDelay
             EndEdit(true);
             if (e.Button != MouseButtons.Left) return;
             Hit h = At(e.Location);
-            if (h != null) { h.Click(); Invalidate(); }
+            if (h == null) return;
+            if (h.Drag != null) { drag = h.Drag; dragId = h.Id; drag(e.X / scale); }
+            else h.Click();
+            Invalidate();
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); if (e.Button == MouseButtons.Left) Drop(); }
+        protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e); if (!Capture) Drop(); }
+
+        void Drop()
+        {
+            if (drag == null) return;
+            drag = null;
+            dragId = "";
+            Invalidate();
         }
 
         protected override void OnMouseWheel(MouseEventArgs e)
@@ -846,14 +863,22 @@ namespace VantixDelay
         }
 
         /// <summary>A bar split into steps; clicking one picks it.</summary>
-        void Bar(Painter p, string id, string label, string shown, int steps, int cur, float x, float y, float w, Action<int> pick)
+        /// <summary>A slider with steps. Press anywhere on it and drag; every new step applies at once.</summary>
+        void Slider(Painter p, string id, string shown, int steps, int cur, float x, float y, float w, Action<int> pick)
         {
-            p.Box(R(x, y, w, 30), 7, Theme.Sidebar, Theme.FieldLine);
-            float fill = w * (cur + 1) / steps;
-            p.Box(R(x, y, fill, 30), 7, Theme.Select, Color.Transparent);
-            p.Text(label, x + 12, y + 15, 12.5f, W.Semi, Theme.Text);
-            p.Text(shown, x + w - 12, y + 15, 12.5f, W.Semi, Theme.Soft, 1);
-            for (int i = 0; i < steps; i++) { int v = i; On(R(x + w * i / steps, y, w / steps, 30), id + i, delegate { pick(v); }); }
+            float left = x + 9, len = w - 18 - 52, cy = y + 15, at = left + len * cur / (steps - 1);
+            bool held = dragId == id;
+            p.Box(R(left - 3, cy - 3, len + 6, 6), 3, Color.FromArgb(30, 28, 40), Color.Transparent);
+            if (cur > 0) p.Box(R(left - 3, cy - 3, at - left + 3, 6), 3, Theme.Purple, Color.Transparent);
+            p.Dot(at, cy, held ? 10 : 9, held || hot == id ? Theme.Accent : Theme.Purple);
+            p.Dot(at, cy, held ? 7 : 6.5f, Color.White);
+            p.Text(shown, x + w, cy, 13, W.Semi, Theme.Text, 1);
+            int last = cur;
+            hits.Add(new Hit { R = R(x - 4, y, len + 26, 30), Id = id, Drag = delegate(float px)
+            {
+                int v = Config.Clamp((int)Math.Round((px - left) / len * (steps - 1)), 0, steps - 1);
+                if (v != last) { last = v; pick(v); }
+            } });
         }
 
         void Tile(Painter p, string id, bool on, RectangleF r, Action click)
@@ -894,7 +919,7 @@ namespace VantixDelay
             y += 132;
 
             Card(p, T("SIZE", "TAILLE"), x, y, lw, 76);
-            Bar(p, "bs", T("Overlay", "Overlay"), cfg.OverlayBadgeSize.ToUpperInvariant(), 4, Array.IndexOf(Config.Sizes, cfg.OverlayBadgeSize), x + 14, y + 32, iw, delegate(int i) { Set("overlayBadgeSize", Config.Sizes[i]); });
+            Slider(p, "bs", cfg.OverlayBadgeSize.ToUpperInvariant(), 4, Array.IndexOf(Config.Sizes, cfg.OverlayBadgeSize), x + 14, y + 32, iw, delegate(int i) { Set("overlayBadgeSize", Config.Sizes[i]); });
             y += 86;
 
             Card(p, T("ACCENT", "COULEUR"), x, y, lw, 108);
@@ -910,11 +935,11 @@ namespace VantixDelay
             y += 118;
 
             Card(p, T("BORDER RADIUS", "ARRONDI DES COINS"), x, y, lw, 76);
-            Bar(p, "rd", T("Corners", "Coins"), cfg.OverlayRadius + "%", 21, cfg.OverlayRadius / 5, x + 14, y + 32, iw, delegate(int i) { Set("overlayRadius", i * 5); });
+            Slider(p, "rd", cfg.OverlayRadius + "%", 21, cfg.OverlayRadius / 5, x + 14, y + 32, iw, delegate(int i) { Set("overlayRadius", i * 5); });
             y += 86;
 
             Card(p, T("BACKGROUND OPACITY", "OPACITÉ DU FOND"), x, y, lw, 76);
-            Bar(p, "op", T("Background", "Fond"), cfg.OverlayOpacity + "%", 21, cfg.OverlayOpacity / 5, x + 14, y + 32, iw, delegate(int i) { Set("overlayOpacity", i * 5); });
+            Slider(p, "op", cfg.OverlayOpacity + "%", 21, cfg.OverlayOpacity / 5, x + 14, y + 32, iw, delegate(int i) { Set("overlayOpacity", i * 5); });
             float left = y + 76;
 
             y = top;
