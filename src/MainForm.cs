@@ -975,7 +975,7 @@ namespace VantixDelay
             string[] at = cfg.OverlayPosition.Split('-');
             float ax = at[1] == "left" ? 0 : at[1] == "right" ? 1 : .5f, ay = at[0] == "top" ? 0 : 1;
             int secs = cfg.LastDelay;
-            OverlayArt.Pill(p, cfg, cfg.OverlayTheme, adding ? T(secs + "s delay in 12s", "Délai de " + secs + "s dans 12s") : live ? T("LIVE", "EN DIRECT") : T(secs + "s DELAY", "DÉLAI " + secs + "s"), live, cfg.OverlayRadius,
+            OverlayArt.Pill(p, cfg, cfg.OverlayTheme, adding ? T("-" + secs + "S DELAY in 12s", "DÉLAI -" + secs + "S dans 12s") : live ? T("LIVE", "EN DIRECT") : T("-" + secs + "S DELAY", "DÉLAI -" + secs + "S"), live, cfg.OverlayRadius,
                 s.X + 14 + (s.Width - 28) * ax, s.Y + 14 + (s.Height - 28) * ay, ax, ay, size[Array.IndexOf(Config.Sizes, cfg.OverlayBadgeSize)] * s.Width / 332, cfg.OverlayOpacity / 100f);
         }
 

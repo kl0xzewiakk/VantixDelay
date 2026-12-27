@@ -45,7 +45,7 @@ function draw(s){
   const say=o.popup&&(add||Date.now()<flash),show=on&&(say||o.badge&&(!live||o.showLive));
   if(show){
     $('radio').toggleAttribute('hidden',!o.icon||!live||o.iconMinimal);$('dot').hidden=!o.icon||!o.iconMinimal;$('clock').toggleAttribute('hidden',!o.icon||live||o.iconMinimal);
-    const text=!say?(live?(fr?'EN DIRECT':'LIVE'):(fr?`DÉLAI ${s.current}s`:`${s.current}s DELAY`)):add?(fr?`Délai de ${s.target}s dans ${s.remaining}s`:`${s.target}s delay in ${s.remaining}s`):live?(fr?'Retour au direct':'Back live'):(fr?`DÉLAI ${s.current}s`:`${s.current}s DELAY`);
+    const text=!say?(live?(fr?'EN DIRECT':'LIVE'):(fr?`DÉLAI -${s.current}S`:`-${s.current}S DELAY`)):add?(fr?`DÉLAI -${s.target}S dans ${s.remaining}s`:`-${s.target}S DELAY in ${s.remaining}s`):live?(fr?'Retour au direct':'Back live'):(fr?`DÉLAI -${s.current}S`:`-${s.current}S DELAY`);
     const k=say?(add?'add':'say'+s.current):live?'live':'say'+s.current;
     if(k!==kind){if(o.motion&&pill.classList.contains('on')&&$('t').textContent!==text)roll(live);kind=k}
     if($('t').textContent!==text)$('t').textContent=text;
