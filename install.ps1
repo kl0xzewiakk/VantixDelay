@@ -25,7 +25,10 @@
     }
 
     Write-Host 'Downloading LightDelay...'
-    $release = Invoke-RestMethod 'https://api.github.com/repos/kl0xzewiakk/LightDelay/releases/latest' -Headers @{ 'User-Agent' = 'LightDelay-installer' }
+    $headers = @{ 'User-Agent' = 'LightDelay-installer' }
+    # Only for the automatic tests: GitHub's shared machines run out of anonymous requests.
+    if ($env:LIGHTDELAY_CI_TOKEN) { $headers.Authorization = "Bearer $env:LIGHTDELAY_CI_TOKEN" }
+    $release = Invoke-RestMethod 'https://api.github.com/repos/kl0xzewiakk/LightDelay/releases/latest' -Headers $headers
     $asset = $release.assets | Where-Object { $_.name -like 'LightDelay-*-win64.zip' } | Select-Object -First 1
     if (-not $asset) { throw 'The latest release has no Windows download.' }
     New-Item -ItemType Directory -Force $dir | Out-Null

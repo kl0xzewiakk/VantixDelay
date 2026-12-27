@@ -22,6 +22,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install, then update over it
+        env:
+          LIGHTDELAY_CI_TOKEN: ${{ github.token }}
         run: |
           Get-Content -Raw install.ps1 | iex
           Get-Content -Raw install.ps1 | iex
