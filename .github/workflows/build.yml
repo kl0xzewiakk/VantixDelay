@@ -21,16 +21,16 @@ jobs:
         shell: ${{ matrix.shell }}
     steps:
       - uses: actions/checkout@v4
-      - name: Build and serve this version as if it were the latest release
+      - name: Build this version, to install it as if it were the latest release
         shell: powershell
         run: |
           ./build.ps1
           Compress-Archive dist/VantixDelay.exe, dist/vdelay.exe test.zip
-          Start-Process node 'tests/fake-release.js', 'test.zip', '17999'
       - name: Install, then update over it
         env:
           VANTIXDELAY_UPDATE_URL: http://127.0.0.1:17999/latest
         run: |
+          ./tests/fake-release.ps1
           Get-Content -Raw install.ps1 | iex
           Get-Content -Raw install.ps1 | iex
           vdelay --version
@@ -43,6 +43,7 @@ jobs:
         env:
           VANTIXDELAY_UPDATE_URL: http://127.0.0.1:17999/latest
         run: |
+          ./tests/fake-release.ps1
           $programs = Join-Path $env:LOCALAPPDATA 'Programs'; $menu = [Environment]::GetFolderPath('Programs')
           Rename-Item "$programs\VantixDelay" LightDelay
           Rename-Item "$programs\LightDelay\VantixDelay.exe" LightDelay.exe
