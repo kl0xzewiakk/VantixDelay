@@ -241,12 +241,15 @@ namespace VantixDelay
             int len = m.Len;
             if (len == 0 || (m.Type != 8 && m.Type != 9 && m.Type != 18)) return;
             bool key = false, header = false;
+            int cts = 0;
             if (m.Type == 9)
             {
                 bool ex = (d[0] & 0x80) != 0; // Enhanced RTMP: HEVC, AV1, VP9
                 int frame = d[0] >> 4 & 7;
                 if (ex) { header = (d[0] & 15) == 0; key = frame == 1 && ((d[0] & 15) == 1 || (d[0] & 15) == 3); }
                 else { header = (d[0] & 15) == 7 && len > 1 && d[1] == 0; key = frame == 1 && !header; }
+                int at = !ex ? 2 : (d[0] & 15) == 1 && len > 5 && d[1] == 'h' && d[2] == 'v' ? 5 : -1; // HEVC and H.264 carry a display offset
+                if (at > 0 && !header && len > at + 2) cts = (d[at] << 24 | d[at + 1] << 16 | d[at + 2] << 8) >> 8;
                 s.Enhanced |= ex;
                 s.SawVideo = true;
             }
@@ -268,7 +271,7 @@ namespace VantixDelay
                 }
                 // Audio-only streams can be cut anywhere.
                 if (m.Type == 8 && !header && !s.SawVideo && now - s.StartedAt > 3000) key = true;
-                s.Buf.Append(m.Type, key, m.Ts, now, d, len);
+                s.Buf.Append(m.Type, key, m.Ts, now, d, len, cts);
                 if ((s.Buf.Next & 63) == 0) s.Buf.Trim(now - KeepMs(s));
                 foreach (Output o in s.Outputs) o.OnMedia();
             }

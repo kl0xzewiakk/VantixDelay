@@ -42,7 +42,7 @@ const cmdName = m => m.subarray(3, 3 + m.readUInt16BE(1)).toString();
 
 // ---- fake platform ----
 function platform(port, { reject } = {}) {
-  const p = { frames: [], connects: 0, keys: [], socks: new Set(), ended: 0, headers: [], reject };
+  const p = { frames: [], audio: [], connects: 0, keys: [], socks: new Set(), ended: 0, headers: [], reject };
   p.srv = net.createServer(sock => {
     p.connects++; p.socks.add(sock); sock.on('error', () => {}); sock.on('close', () => p.socks.delete(sock));
     let stage = 0, buf = Buffer.alloc(0); const send = (t, sid, b) => sock.write(chunk(3, t, 0, sid, b, 128));
@@ -59,9 +59,9 @@ function platform(port, { reject } = {}) {
         }
         if (c === 'deleteStream') p.ended++;
       } else if (type === 4 && m.readUInt16BE(0) === 7) p.pong = m.readUInt32BE(2);
-      else if (type === 9 && m[1] === 1) p.frames.push({ at: Date.now(), ts, key: m[0] >> 4 === 1, n: m.readUInt32BE(5), len: m.length, ok: m[m.length - 1] === (m.readUInt32BE(5) & 255) });
+      else if (type === 9 && m[1] === 1) p.frames.push({ at: Date.now(), ts, key: m[0] >> 4 === 1, n: m.readUInt32BE(5), shown: ts + m.readUIntBE(2, 3), len: m.length, ok: m[m.length - 1] === (m.readUInt32BE(5) & 255) });
       else if (type === 9 || type === 18 || (type === 8 && m[1] === 0)) p.headers.push(type);
-      else if (type === 8) p.lastAudio = ts;
+      else if (type === 8) { p.lastAudio = ts; p.audio.push({ at: Date.now(), ts, n: m.readUInt32BE(2) }); }
     });
     sock.on('data', d => {
       if (stage === 2) return rd.push(d);
@@ -74,7 +74,7 @@ function platform(port, { reject } = {}) {
 }
 
 // ---- fake OBS: 30 fps, 1 s keyframes ----
-async function obs({ port, key = 'obs-key', fps = 30, gop = 30, kbps = 800, t0 = 0 } = {}) {
+async function obs({ port, key = 'obs-key', fps = 30, gop = 30, kbps = 800, t0 = 0, jitter = 0, aac = false, bframes = false } = {}) {
   const s = net.connect(port, '127.0.0.1'); s.on('error', () => {}); let stage = 0, buf = Buffer.alloc(0), wait = {}; const o = { sent: {}, n: 0, stall: 0 };
   const rd = new Reader((t, ts, m) => { if (t === 20) { const c = cmdName(m); if (wait[c]) wait[c](m); } });
   const until = c => new Promise(r => { wait[c] = r; });
@@ -88,11 +88,17 @@ async function obs({ port, key = 'obs-key', fps = 30, gop = 30, kbps = 800, t0 =
   w(4, 18, 0, 1, Buffer.concat([str('@setDataFrame'), str('onMetaData'), obj({ width: 1920 })]));
   w(4, 8, t0, 1, Buffer.from([0xaf, 0, 0x12, 0x10])); w(4, 9, t0, 1, Buffer.from([0x17, 0, 0, 0, 0, 1]));
   const size = Math.round(kbps * 125 / fps), start = Date.now();
+  // aac: 1024-sample packets at 48 kHz on their own clock, as OBS sends them. jitter: hold data back for up to this many ms.
+  let an = 0, hold = 0; const audio = (n, ts) => { const b = Buffer.alloc(210); b[0] = 0xaf; b[1] = 1; b.writeUInt32BE(n, 2); w(4, 8, ts, 1, b); };
+  // bframes: sent as I P B B P B B, so each P goes out before the two frames shown ahead of it. The GOP is closed.
+  const show = i => i === 0 || i > gop - 1 - (gop - 1) % 3 ? 1 : i % 3 === 1 ? 3 : 0;
   let tick = start; const timer = setInterval(() => {
     o.stall = Math.max(o.stall, Date.now() - tick); tick = Date.now(); // longest pause of this fake OBS itself
+    if (jitter) { if (Date.now() < hold) return; if (Math.random() < 0.3) hold = Date.now() + Math.random() * jitter; }
     while (o.n * 1000 / fps <= Date.now() - start) {
-      const n = o.n++, key = n % gop === 0, b = Buffer.alloc(key ? size * 4 : size, 5); b[0] = key ? 0x17 : 0x27; b[1] = 1; b.writeUInt32BE(n, 5); b[b.length - 1] = n & 255;
-      const ts = t0 + Math.round(n * 1000 / fps); w(4, 9, ts, 1, b); w(4, 8, ts, 1, Buffer.concat([Buffer.from([0xaf, 1]), Buffer.alloc(200)])); o.sent[n] = Date.now();
+      const n = o.n++, key = n % gop === 0, b = Buffer.alloc(key ? size * 4 : size, 5); b[0] = key ? 0x17 : 0x27; b[1] = 1; b.writeUIntBE(bframes ? Math.round(show(n % gop) * 1000 / fps) : 0, 2, 3); b.writeUInt32BE(n, 5); b[b.length - 1] = n & 255;
+      const ts = t0 + Math.round(n * 1000 / fps); if (aac) while (an * 1024 / 48 <= n * 1000 / fps) { audio(an, t0 + Math.round(an * 1024 / 48)); an++; }
+      w(4, 9, ts, 1, b); if (!aac) audio(n, ts); o.sent[n] = Date.now();
     }
   }, 5);
   o.stop = () => { clearInterval(timer); w(3, 20, 0, 0, Buffer.concat([str('deleteStream'), num(6), NUL, num(1)])); s.end(); };

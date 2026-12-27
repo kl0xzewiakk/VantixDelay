@@ -10,6 +10,7 @@ jobs:
       - run: ./build.ps1
         shell: powershell
       - run: node tests/e2e.js
+      - run: node tests/stability.js
       - run: node tests/update.js
       - run: node tests/streamdeck.js
   install:

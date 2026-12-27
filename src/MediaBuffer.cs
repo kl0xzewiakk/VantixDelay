@@ -19,6 +19,7 @@ namespace VantixDelay
         public long Ts, At;
         public Segment Seg;
         public int Off, Len;
+        public int Cts; // how much later than Ts a video frame is shown (B-frames)
     }
 
     /// <summary>Per-reader cache of the one spilled segment it is currently reading.</summary>
@@ -52,7 +53,7 @@ namespace VantixDelay
         public Entry this[long i] { get { return ring[i & (ring.Length - 1)]; } }
         public int RamBytes { get { return ramSegments * SegSize; } }
 
-        public void Append(byte type, bool key, long ts, long at, byte[] src, int len)
+        public void Append(byte type, bool key, long ts, long at, byte[] src, int len, int cts)
         {
             if (Next - First == ring.Length)
             {
@@ -67,7 +68,7 @@ namespace VantixDelay
                 ramSegments++;
             }
             Buffer.BlockCopy(src, 0, head.Data, head.Used, len);
-            ring[Next & (ring.Length - 1)] = new Entry { Type = type, Key = key, Ts = ts, At = at, Seg = head, Off = head.Used, Len = len };
+            ring[Next & (ring.Length - 1)] = new Entry { Type = type, Key = key, Ts = ts, At = at, Seg = head, Off = head.Used, Len = len, Cts = cts };
             head.Used += len;
             head.Refs++;
             Next++;
@@ -133,6 +134,22 @@ namespace VantixDelay
                 cache.Seg = e.Seg;
             }
             return cache.Data;
+        }
+
+        /// <summary>Average time between messages of one type shortly before index i, in milliseconds.</summary>
+        public double Spacing(byte type, long i, double normal)
+        {
+            long newest = 0, oldest = 0;
+            int n = 0;
+            for (long k = Math.Min(i, Next - 1), end = Math.Max(First, i - 200); k >= end && n < 31; k--)
+            {
+                Entry e = this[k];
+                if (e.Type != type) continue;
+                if (n++ == 0) newest = e.Ts;
+                oldest = e.Ts;
+            }
+            double d = n > 1 ? (newest - oldest) / (n - 1.0) : 0;
+            return d >= 2 && d <= 200 ? d : normal;
         }
 
         /// <summary>First keyframe at or after index <paramref name="from"/> that arrived no earlier than minAt, or -1.</summary>

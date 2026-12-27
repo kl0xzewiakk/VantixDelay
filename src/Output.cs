@@ -13,7 +13,11 @@ namespace VantixDelay
     ///
     /// Changing delay never pauses the upstream connection. The read cursor jumps to the keyframe that is
     /// exactly the new delay old, and outgoing timestamps are "capture time + delay", so the timeline the
-    /// platform sees stays continuous and never drifts, however often you switch.
+    /// platform sees never drifts, however often you switch.
+    ///
+    /// The join is made by those timestamps, not by when data happened to arrive: the old position plays up to
+    /// the moment the new keyframe takes over, so no frame is sent twice for one moment and none is missing.
+    /// What cannot line up exactly (sound packets, a late keyframe) is shifted by a few milliseconds and eased back.
     /// </summary>
     sealed class Output
     {
@@ -287,11 +291,14 @@ namespace VantixDelay
         {
             var o = new ByteBuf(65536);
             int sid = (int)streamId;
-            long cursor = -1, baseTs = 0, lastTs = 0;
+            long cursor = -1, baseTs = 0, lastVideo = -1, lastShown = -1, lastSound = -1;
+            long slip = 0, soundShift = 0, joinedAt = 0; // milliseconds added at the last join, easing back to 0
+            bool dropVideo = false, joinSound = false;
+            double soundStep = 0;
             while (true)
             {
                 long wait = 60000;
-                bool switched = false;
+                bool switched = false, join = false;
                 o.N = 0;
                 if (broken) throw new EndOfStreamException();
                 lock (engine.Gate)
@@ -332,9 +339,9 @@ namespace VantixDelay
                                 if (switchIndex < 0) hungry = true;
                                 else
                                 {
+                                    // The loop below joins at the right frame. This is only for an upload too far behind to get there.
                                     long due = buf[switchIndex].At + Target - now;
-                                    if (due <= 0) { cursor = switchIndex; Applied = Target; switchIndex = -1; switched = true; }
-                                    else wait = Math.Min(wait, due);
+                                    if (due <= -600) join = true; else wait = Math.Min(wait, due + 600);
                                 }
                             }
                         }
@@ -345,16 +352,56 @@ namespace VantixDelay
                             if (k > cursor) cursor = k;
                             else if (cursor < buf.First) cursor = buf.First;
                         }
-                        while (cursor < buf.Next && o.N < 65536)
+                        while ((join || cursor < buf.Next) && o.N < 65536)
                         {
-                            Entry e = buf[cursor];
+                            bool pending = Target != Applied && switchIndex >= buf.First;
+                            if (join && !pending) { join = false; continue; }
+                            Entry e = join ? new Entry() : buf[cursor];
                             long due = e.At + Applied - now;
                             // While delayed, wake about 25 times a second and send what is due in one write.
-                            if (due > 0) { wait = Math.Min(wait, Math.Max(due, 40)); break; }
-                            long ts = Math.Max(lastTs, e.Ts + Applied - baseTs);
-                            lastTs = ts;
-                            RtmpConn.Frame(o, e.Type == 9 ? 6 : 4, e.Type, ts, sid, buf.Payload(e, cache), e.Off, e.Len, RtmpConn.OutChunk);
+                            if (!join && due > 0) { wait = Math.Min(wait, Math.Max(due, 40)); break; }
+                            long plain = e.Ts + Applied - baseTs, ts = plain + Ease(slip, plain - joinedAt);
+                            if (pending)
+                            {
+                                Entry k = buf[switchIndex];
+                                double step = buf.Spacing(9, switchIndex, 16);
+                                long at = k.Ts + Target - baseTs;
+                                if (join || ts >= at - step / 2)
+                                {
+                                    // Join here. If the old position already went past this moment, continue right after it.
+                                    slip = lastVideo < 0 ? 0 : (long)Math.Ceiling(Math.Max(0, Math.Max(lastVideo + step - at, lastShown + step - at - k.Cts)));
+                                    if (slip < step / 2) slip = 0;
+                                    joinedAt = at;
+                                    soundShift = 0; soundStep = buf.Spacing(8, switchIndex, 21.333); joinSound = lastSound >= 0;
+                                    cursor = switchIndex; Applied = Target; switchIndex = -1;
+                                    switched = true; join = dropVideo = false;
+                                    continue;
+                                }
+                                // With B-frames, a frame shown after the join may be next in line before it. Nothing sent so far needs it.
+                                if (e.Type == 9 && ts + e.Cts >= at + k.Cts - step / 2) dropVideo = true;
+                            }
+                            else if (dropVideo && e.Type == 9 && e.Key) dropVideo = false; // changed again halfway: resume at a keyframe
                             cursor++;
+                            if (e.Type == 9)
+                            {
+                                if (dropVideo) continue;
+                                ts = Math.Max(lastVideo, ts);
+                                lastVideo = ts;
+                                lastShown = Math.Max(lastShown, ts + e.Cts);
+                            }
+                            else if (e.Type == 8)
+                            {
+                                if (joinSound)
+                                {
+                                    double off = lastSound + soundStep - ts;
+                                    if (off > soundStep / 2) continue; // this moment was already heard
+                                    joinSound = false;
+                                    if (Math.Abs(off) <= soundStep * 1.5) soundShift = (long)Math.Round(off);
+                                }
+                                ts = Math.Max(lastSound, ts + Ease(soundShift, plain - joinedAt));
+                                lastSound = ts;
+                            }
+                            RtmpConn.Frame(o, e.Type == 9 ? 6 : 4, e.Type, ts, sid, buf.Payload(e, cache), e.Off, e.Len, RtmpConn.OutChunk);
                         }
                         if (cursor >= buf.Next)
                         {
@@ -374,6 +421,13 @@ namespace VantixDelay
                 }
                 wake.WaitOne((int)Math.Max(1, wait));
             }
+        }
+
+        /// <summary>Takes a shift back by 1 ms every 200 ms: too little to see or hear.</summary>
+        static long Ease(long ms, long since)
+        {
+            long back = Math.Max(0, since / 200);
+            return ms > 0 ? Math.Max(0, ms - back) : Math.Min(0, ms + back);
         }
 
         static void Header(ByteBuf o, int csid, int type, int sid, byte[] d)
