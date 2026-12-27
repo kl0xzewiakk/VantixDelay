@@ -787,21 +787,21 @@ namespace LightDelay
             float top = Header(p, "Overlay", T("Show your delay on stream. Changes appear in OBS right away.", "Affichez votre délai à l'écran. Les changements apparaissent aussitôt dans OBS."), w), y = top;
 
             Card(p, T("STYLE", "STYLE"), x, y, lw, 192);
-            string[] names = { T("Dark", "Sombre"), T("Light", "Clair"), T("Minimalist", "Minimaliste"), T("Outline", "Contour"), T("Dark Glass", "Verre sombre"), T("Light Glass", "Verre clair") };
+            string[] names = { T("Clean", "Épuré"), T("Light", "Clair"), T("Outline", "Contour"), T("Side bar", "Barre"), T("Dark Glass", "Verre sombre"), T("Light Glass", "Verre clair") };
             float tw = (iw - 16) / 3;
             for (int i = 0; i < 6; i++)
             {
                 string v = Config.Themes[i];
                 RectangleF r = R(x + 14 + i % 3 * (tw + 8), y + 32 + i / 3 * 76, tw, 68);
                 bool on = cfg.OverlayTheme == v;
-                int radius = v == "minimalist" ? 45 : 0;
+                int radius = v == "dark" ? 20 : 100;
                 Tile(p, "th" + v, on, r, delegate { Change("op", "set", "overlayTheme", v, "overlayRadius", radius); });
-                OverlayArt.Badge(p, cfg, v, T("LIVE", "DIRECT"), true, on ? cfg.OverlayRadius : radius, r.X + tw / 2, r.Y + 26, .5f, .5f, .26f);
+                OverlayArt.Pill(p, cfg, v, T("LIVE", "DIRECT"), true, on ? cfg.OverlayRadius : radius, r.X + tw / 2, r.Y + 26, .5f, .5f, .27f);
                 p.Text(names[i], r.X + tw / 2, r.Y + 55, 11.5f, W.Semi, on ? Theme.Text : Theme.Mute, 0);
             }
             y += 202;
 
-            Card(p, T("BADGE POSITION", "POSITION DU BADGE"), x, y, lw, 122);
+            Card(p, T("POSITION", "POSITION"), x, y, lw, 122);
             string[] places = { T("Top left", "Haut gauche"), T("Top center", "Haut centre"), T("Top right", "Haut droite"), T("Bottom left", "Bas gauche"), T("Bottom center", "Bas centre"), T("Bottom right", "Bas droite") };
             for (int i = 0; i < 6; i++)
             {
@@ -812,10 +812,9 @@ namespace LightDelay
             }
             y += 132;
 
-            Card(p, T("SIZE", "TAILLE"), x, y, lw, 112);
-            Bar(p, "bs", "Badge", cfg.OverlayBadgeSize.ToUpperInvariant(), 4, Array.IndexOf(Config.Sizes, cfg.OverlayBadgeSize), x + 14, y + 32, iw, delegate(int i) { Set("overlayBadgeSize", Config.Sizes[i]); });
-            Bar(p, "us", "Popup", cfg.OverlayPopupSize.ToUpperInvariant(), 4, Array.IndexOf(Config.Sizes, cfg.OverlayPopupSize), x + 14, y + 68, iw, delegate(int i) { Set("overlayPopupSize", Config.Sizes[i]); });
-            y += 122;
+            Card(p, T("SIZE", "TAILLE"), x, y, lw, 76);
+            Bar(p, "bs", T("Overlay", "Overlay"), cfg.OverlayBadgeSize.ToUpperInvariant(), 4, Array.IndexOf(Config.Sizes, cfg.OverlayBadgeSize), x + 14, y + 32, iw, delegate(int i) { Set("overlayBadgeSize", Config.Sizes[i]); });
+            y += 86;
 
             Card(p, T("ACCENT", "COULEUR"), x, y, lw, 108);
             for (int i = 0; i < 12; i++)
@@ -836,12 +835,12 @@ namespace LightDelay
             y = top;
             Card(p, "OPTIONS", rx, y, rw, 32 + 8 * 29 + 8);
             y += 32;
-            y = Toggle(p, "overlayBadge", "Badge", cfg.OverlayBadge, true, rx, y, rw);
-            y = Toggle(p, "overlayPopup", T("Transition popup", "Popup de transition"), cfg.OverlayPopup, true, rx, y, rw);
-            y = Toggle(p, "overlayIcon", T("Status icon", "Icône de statut"), cfg.OverlayIcon, true, rx, y, rw);
-            y = Toggle(p, "overlayIconMinimal", T("Minimal badge icon", "Icône minimale"), cfg.OverlayIconMinimal, cfg.OverlayIcon, rx + 10, y, rw - 10);
+            y = Toggle(p, "overlayBadge", T("Always visible", "Toujours visible"), cfg.OverlayBadge, true, rx, y, rw);
+            y = Toggle(p, "overlayPopup", T("Announce changes", "Annoncer les changements"), cfg.OverlayPopup, true, rx, y, rw);
+            y = Toggle(p, "overlayIcon", T("Icon", "Icône"), cfg.OverlayIcon, true, rx, y, rw);
+            y = Toggle(p, "overlayIconMinimal", T("Simple dot", "Simple point"), cfg.OverlayIconMinimal, cfg.OverlayIcon, rx + 10, y, rw - 10);
             y = Toggle(p, "overlayIconMatch", T("Icon color matches text", "Icône de la couleur du texte"), cfg.OverlayIconMatch, cfg.OverlayIcon, rx + 10, y, rw - 10);
-            y = Toggle(p, "overlayShowLive", T("Remove live badge", "Masquer le badge en direct"), !cfg.OverlayShowLive, cfg.OverlayBadge, rx, y, rw, true);
+            y = Toggle(p, "overlayShowLive", T("Hide while live", "Masquer en direct"), !cfg.OverlayShowLive, cfg.OverlayBadge, rx, y, rw, true);
             y = Toggle(p, "overlayLiveGreen", T("Live stays green", "Direct toujours vert"), cfg.OverlayLiveGreen, true, rx, y, rw);
             y = Toggle(p, "overlayMotion", T("Soft motion", "Animations douces"), cfg.OverlayMotion, true, rx, y, rw) + 18;
 
@@ -879,21 +878,15 @@ namespace LightDelay
 
         void PreviewOverlay(Painter p, RectangleF s)
         {
-            bool live = preview == "live", adding = preview == "adding";
-            float k = s.Width / 1920, big = k * 1.7f; // enlarged so it can be read
-            float[] badge = { .38f, .5f, .65f, .85f }, popup = { .6f, .8f, 1, 1.25f };
+            // Enlarged, so the pill can be read: on a 1080p stream the medium size is 32 px high.
+            bool live = preview != "delayed", adding = preview == "adding";
+            if (adding ? !cfg.OverlayPopup : !cfg.OverlayBadge || live && !cfg.OverlayShowLive) return;
+            float[] size = { .26f, .32f, .42f, .56f };
+            string[] at = cfg.OverlayPosition.Split('-');
+            float ax = at[1] == "left" ? 0 : at[1] == "right" ? 1 : .5f, ay = at[0] == "top" ? 0 : 1;
             int secs = cfg.LastDelay;
-            if (cfg.OverlayBadge && (!live || cfg.OverlayShowLive))
-            {
-                string[] at = cfg.OverlayPosition.Split('-');
-                float ax = at[1] == "left" ? 0 : at[1] == "right" ? 1 : .5f, ay = at[0] == "top" ? 0 : 1;
-                OverlayArt.Badge(p, cfg, cfg.OverlayTheme, live ? T("LIVE", "EN DIRECT") : adding ? T("ADDING DELAY", "AJOUT DU DÉLAI") : T("DELAYED ", "DIFFÉRÉ ") + secs + "s", live, cfg.OverlayRadius,
-                    s.X + 36 * k + (s.Width - 72 * k) * ax, s.Y + 36 * k + (s.Height - 72 * k) * ay, ax, ay, big * badge[Array.IndexOf(Config.Sizes, cfg.OverlayBadgeSize)]);
-            }
-            if (cfg.OverlayPopup)
-                OverlayArt.Popup(p, cfg, live ? T("BACK LIVE", "RETOUR AU DIRECT") : adding ? T("ADDING DELAY", "AJOUT DU DÉLAI") : T("DELAY ACTIVE", "DÉLAI ACTIF"),
-                    live ? T("Real-time stream", "Stream en temps réel") : adding ? secs + T("s in 12s", " s dans 12 s") : secs + T(" seconds behind live", " secondes de décalage"), live,
-                    s.X + s.Width / 2, s.Y + s.Height / 2, big * popup[Array.IndexOf(Config.Sizes, cfg.OverlayPopupSize)]);
+            OverlayArt.Pill(p, cfg, cfg.OverlayTheme, adding ? T(secs + "s delay in 12s", "Délai de " + secs + "s dans 12s") : live ? T("LIVE", "EN DIRECT") : T(secs + "s DELAY", "DÉLAI " + secs + "s"), live, cfg.OverlayRadius,
+                s.X + 14 + (s.Width - 28) * ax, s.Y + 14 + (s.Height - 28) * ay, ax, ay, size[Array.IndexOf(Config.Sizes, cfg.OverlayBadgeSize)] * s.Width / 332);
         }
 
         void DeckPage(Painter p, float w)

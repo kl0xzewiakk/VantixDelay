@@ -62,7 +62,7 @@ namespace LightDelay
             ov["theme"] = c.OverlayTheme; ov["position"] = c.OverlayPosition;
             ov["showLive"] = c.OverlayShowLive; ov["popup"] = c.OverlayPopup;
             ov["badge"] = c.OverlayBadge; ov["icon"] = c.OverlayIcon; ov["iconMinimal"] = c.OverlayIconMinimal; ov["iconMatch"] = c.OverlayIconMatch;
-            ov["liveGreen"] = c.OverlayLiveGreen; ov["motion"] = c.OverlayMotion; ov["badgeSize"] = c.OverlayBadgeSize; ov["popupSize"] = c.OverlayPopupSize;
+            ov["liveGreen"] = c.OverlayLiveGreen; ov["motion"] = c.OverlayMotion; ov["badgeSize"] = c.OverlayBadgeSize;
             ov["accent"] = c.OverlayAccent; ov["radius"] = c.OverlayRadius; ov["lang"] = c.Lang;
             d["overlay"] = ov;
             return d;

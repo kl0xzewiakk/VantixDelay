@@ -6,7 +6,7 @@ Add, change or remove stream delay while you are live, without restarting OBS. L
 
 - **Instant:** a delay is on, or off, at the next keyframe. The stream never disconnects.
 - **Several platforms at once:** Twitch, YouTube, Kick, TikTok or any RTMP/RTMPS server. Keep some always live if you like.
-- **OBS overlay** with a badge and a popup: 6 styles, 12 colours, sizes, corners and a live preview. Changes show in OBS right away.
+- **OBS overlay:** one small pill that shows `LIVE` or your delay, and widens for a moment when it changes. 6 styles and 12 colours, updated in OBS right away.
 - **OBS dock**, Stream Deck commands and global hotkeys.
 - **Private:** it only listens on your own PC. There is no account and no telemetry (only the update check contacts GitHub), and saved stream keys are encrypted for your Windows user.
 
