@@ -51,7 +51,7 @@ Measured in two runs with the window open and a 6 Mbps, 60 fps stream, on a 12-t
 | Live, 60 s buffer filling | 0.04–0.09% | 62 MB (0.38%) |
 | 30 s delay | 0.01–0.02% | 78–91 MB (0.48–0.56%) |
 
-Sending video always takes a little CPU, so it is close to zero while streaming, not exactly zero. The buffer uses about 32 MB of RAM at most; longer delays continue in a file in `%APPDATA%\VantixDelay` that is deleted when the stream ends. Run `node tests/measure.js` to measure your own PC.
+Sending video always takes a little CPU, so it is close to zero while streaming, not exactly zero. The buffer uses about 8 MB of RAM (32 MB before 1.2.14, when the table was measured); longer delays continue in a file in `%APPDATA%\VantixDelay` that is deleted when the stream ends. Run `node tests/measure.js` to measure your own PC.
 
 ## Set up OBS
 

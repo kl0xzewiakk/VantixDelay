@@ -193,7 +193,7 @@ namespace VantixDelay
             {
                 old = cur;
                 if (updating || old != null && !old.Ended) return null;
-                cur = fresh = new Session { Key = key, StartedAt = Clock.Now, Buf = new MediaBuffer(32) };
+                cur = fresh = new Session { Key = key, StartedAt = Clock.Now, Buf = new MediaBuffer(8) };
                 preview = ""; // viewers must never see the sample
                 bytesIn = BytesOut = 0;
                 if (old != null) { foreach (Output o in old.Outputs) o.Stop(); old.Outputs.Clear(); old.Buf.Dispose(); }
