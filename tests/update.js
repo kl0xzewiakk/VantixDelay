@@ -2,20 +2,23 @@
 'use strict';
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto'), assert = require('assert');
 const { execFile, execFileSync, spawn } = require('child_process'), { obs, platform, profile } = require('./fakes');
-const root = path.join(__dirname, '..'), work = path.join(root, '.test-work', 'update'), sleep = ms => new Promise(r => setTimeout(r, ms)), NEW = '99.0.0';
+const root = path.join(__dirname, '..'), SLOT = +process.env.VANTIXDELAY_SLOT || 0, work = path.join(root, '.test-work', 'update' + (SLOT || '')), sleep = ms => new Promise(r => setTimeout(r, ms)), NEW = '99.0.0';
 const dist = process.env.VANTIXDELAY_DIST || path.join(root, 'dist');
 const ps = (...a) => execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', ...a], { stdio: 'pipe' });
 fs.rmSync(work, { recursive: true, force: true }); fs.mkdirSync(work, { recursive: true });
 
-// Build the "next release" from the same source.
-const next = path.join(work, 'next'); for (const d of ['src', 'web', 'assets', 'build.ps1']) fs.cpSync(path.join(root, d), path.join(next, d), { recursive: true });
-const vf = path.join(next, 'src', 'Version.cs'); fs.writeFileSync(vf, fs.readFileSync(vf, 'utf8').replace(/Version = "[\d.]+"/, `Version = "${NEW}"`));
-ps('-File', path.join(next, 'build.ps1'));
-const zipOf = (dir, name) => { const z = path.join(work, name); ps('-Command', `Compress-Archive '${dir}\\*.exe' '${z}'`); return fs.readFileSync(z); };
-const good = zipOf(path.join(next, 'dist'), 'good.zip'), stale = zipOf(dist, 'stale.zip');
+// The "next release" is a folder with both programs in version 99.0.0, or it is built here from the same source.
+let next = process.env.VANTIXDELAY_NEXT;
+if (!next) {
+  const tree = path.join(work, 'next'); next = path.join(tree, 'dist'); for (const d of ['src', 'web', 'assets', 'build.ps1']) fs.cpSync(path.join(root, d), path.join(tree, d), { recursive: true });
+  const vf = path.join(tree, 'src', 'Version.cs'); fs.writeFileSync(vf, fs.readFileSync(vf, 'utf8').replace(/Version = "[\d.]+"/, `Version = "${NEW}"`));
+  ps('-File', path.join(tree, 'build.ps1'));
+}
+const zipOf = (dir, name) => { const z = path.join(work, name); ps('-Command', `$ErrorActionPreference = 'Stop'; Compress-Archive '${dir}\\*.exe' '${z}'`); return fs.readFileSync(z); };
+const good = zipOf(next, 'good.zip'), stale = zipOf(dist, 'stale.zip');
 
 async function app(i, { zip = good, digest, old, config = [] } = {}) {
-  const dir = path.join(work, 'app' + i), port = 17800 + i, rtmp = 19360 + i, plat = 19460 + i, gh = 17900 + i; fs.cpSync(dist, dir, { recursive: true });
+  const dir = path.join(work, 'app' + i), n = SLOT * 10 + i, port = 17800 + n, rtmp = 19360 + n, plat = 19460 + n, gh = 17900 + n; fs.cpSync(dist, dir, { recursive: true });
   const x = { rtmp, downloads: 0, plat: platform(plat), dir };
   http.createServer((q, r) => { if (q.url === '/z') { x.downloads++; return r.end(zip); } r.end(JSON.stringify({ tag_name: 'v' + NEW, assets: [{ name: `VantixDelay-${NEW}-win64.zip`, digest: 'sha256:' + (digest || crypto.createHash('sha256').update(zip).digest('hex')), browser_download_url: `http://127.0.0.1:${gh}/z` }] })); }).listen(gh, '127.0.0.1');
   if (old) for (const [a, b] of [['VantixDelay.exe', 'LightDelay.exe'], ['vdelay.exe', 'ldelay.exe']]) fs.renameSync(path.join(dir, a), path.join(dir, b));

@@ -1,0 +1,11 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:12px;background:#2d2d2d;color:#d8d8d8;font:12px 'Segoe UI',sans-serif}label{display:flex;align-items:center;gap:12px}
+input{width:80px;padding:6px 8px;border:0;border-radius:3px;background:#3d3d3d;color:#fff;font:inherit}
+</style></head><body><label>Seconds <input id="s" type="number" min="1" max="600"></label><script>
+function connectElgatoStreamDeckSocket(port, uuid, event, info, actionInfo) {
+  const a = JSON.parse(actionInfo), box = document.getElementById('s'), ws = new WebSocket('ws://127.0.0.1:' + port);
+  box.value = a.payload.settings.seconds || (a.action.endsWith('.add') ? 5 : 30);
+  ws.onopen = () => ws.send(JSON.stringify({ event, uuid }));
+  box.oninput = () => { const n = Math.round(+box.value); if (n >= 1 && n <= 600) ws.send(JSON.stringify({ event: 'setSettings', context: uuid, payload: { seconds: n } })); };
+}
+</script></body></html>

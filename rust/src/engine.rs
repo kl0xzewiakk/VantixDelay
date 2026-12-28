@@ -40,6 +40,14 @@ pub struct Inner {
     preview: String,
     listen_error: String,
     ids: u64,
+    updating: bool,
+    idle_since: i64,
+}
+
+impl Inner {
+    fn close(&mut self) { self.cur = None; self.idle_since = now(); }
+    /// True when nothing is streaming, nothing is still playing out and no delay is set for the next stream.
+    fn idle_for(&self, ms: i64) -> bool { self.cur.is_none() && self.target == 0 && now() - self.idle_since >= ms }
 }
 
 type Listener = Box<dyn Fn() + Send + Sync>;
@@ -92,7 +100,7 @@ impl Drop for Ending { fn drop(&mut self) { if let Some(id) = self.1 { self.0.en
 impl Engine {
     pub fn new(cfg: Config) -> Arc<Self> {
         Arc::new(Engine {
-            gate: Mutex::new(Inner { cfg, cur: None, bytes_out: 0, bytes_in: 0, target: 0, preview: String::new(), listen_error: String::new(), ids: 0 }),
+            gate: Mutex::new(Inner { cfg, cur: None, bytes_out: 0, bytes_in: 0, target: 0, preview: String::new(), listen_error: String::new(), ids: 0, updating: false, idle_since: -3600000 }),
             changed: Mutex::new(Vec::new()),
         })
     }
@@ -178,7 +186,7 @@ impl Engine {
         let key = if key == crate::LOCAL_KEY || key == crate::OLD_LOCAL_KEY { "" } else { key }; // never forwarded to a platform
         let id = {
             let mut g = lock(&self.gate);
-            if g.cur.as_ref().is_some_and(|s| !s.ended) { return None; }
+            if g.updating || g.cur.as_ref().is_some_and(|s| !s.ended) { return None; }
             if let Some(old) = g.cur.take() { for o in &old.outputs { o.stop(); } }
             g.ids += 1;
             let id = g.ids;
@@ -203,7 +211,7 @@ impl Engine {
             s.ended = true;
             s.ended_at = now();
             for o in &mut s.outputs { o.on_media(); }
-            if s.outputs.is_empty() { g.cur = None; }
+            if s.outputs.is_empty() { g.close(); }
         }
         self.raise_changed();
     }
@@ -213,7 +221,7 @@ impl Engine {
             let mut g = lock(&self.gate);
             if let Some(s) = g.cur.as_mut().filter(|s| s.id == sid) {
                 s.outputs.retain(|o| o.uid != uid);
-                if s.ended && s.outputs.is_empty() { g.cur = None; }
+                if s.ended && s.outputs.is_empty() { g.close(); }
             }
         }
         self.raise_changed();
@@ -267,6 +275,17 @@ impl Engine {
         for o in &mut s.outputs { o.on_media(); }
         Ok(())
     }
+
+    // ---- automatic updates ----
+
+    pub fn auto_update(&self) -> bool { lock(&self.gate).cfg.auto_update }
+    pub fn idle_for(&self, ms: i64) -> bool { lock(&self.gate).idle_for(ms) }
+    /// Checks for idle and blocks new streams in one step, so a stream can never start in the middle of an update.
+    pub fn hold_for_update(&self, ms: i64) -> bool { let mut g = lock(&self.gate); g.updating = g.idle_for(ms); g.updating }
+    pub fn release_hold(&self) { lock(&self.gate).updating = false; }
+
+    /// The delay the main button turns on. Saved once it is used.
+    pub fn set_last_delay(&self, s: i32) { lock(&self.gate).cfg.last_delay = s; }
 
     // ---- control surface (window, HTTP API, hotkeys) ----
 
@@ -337,7 +356,7 @@ impl Engine {
             _ => { o.stop(); false }
         });
         if s.ended {
-            if s.outputs.is_empty() { *cur = None; }
+            if s.outputs.is_empty() { g.close(); }
             return;
         }
         for d in &cfg.destinations {

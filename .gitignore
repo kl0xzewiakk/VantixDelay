@@ -4,3 +4,4 @@ release/
 .test-work/
 test.zip
 rust/target/
+rust/dist/

@@ -1,21 +1,31 @@
 //! VantixDelay's engine: takes the stream from OBS, holds it back and sends it on.
+pub mod art;
 pub mod buffer;
 pub mod cli;
 pub mod config;
+pub mod deck;
 pub mod engine;
+pub mod gdi;
 pub mod http;
 pub mod json;
 pub mod obsvod;
 pub mod output;
+pub mod pages;
 pub mod paths;
 pub mod rtmp;
+pub mod ui;
+pub mod update;
 pub mod win;
+pub mod zip;
 
 pub const VERSION: &str = env!("VANTIX_VERSION");
 /// What OBS sends when the real key is saved in VantixDelay. Not a secret: only this PC can connect.
 pub const LOCAL_KEY: &str = "vantixdelay-local-key";
 /// The same from when the app was called LightDelay; it is still saved in people's OBS.
 pub const OLD_LOCAL_KEY: &str = "lightdelay-local-key";
+
+pub const DESIGNER: &str = "https://www.vantixfps.pl";
+pub const REPO: &str = "https://github.com/kl0xzewiakk/VantixDelay";
 
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};

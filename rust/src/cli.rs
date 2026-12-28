@@ -27,7 +27,7 @@ fn request(port: i32, method: &str, path: &str, body: &str) -> io::Result<Option
 }
 
 /// None when the app is not running.
-fn send(port: i32, method: &str, path: &str, body: &str) -> R<Option<Obj>> {
+pub fn send(port: i32, method: &str, path: &str, body: &str) -> R<Option<Obj>> {
     let mut all = Vec::new();
     if let Ok(s) = request(port, method, path, body) {
         let Some(mut s) = s else { return Ok(None) };
@@ -41,6 +41,16 @@ fn send(port: i32, method: &str, path: &str, body: &str) -> R<Option<Obj>> {
         if ["VantixDelay", "LightDelay"].contains(&d.str("app", "")) { return Ok(Some(d)); }
     }
     Err(Fail(3, format!("Port {port} is used by a program that is not VantixDelay.")))
+}
+
+/// Calls `f` with every status the app pushes, until the app closes.
+pub fn follow(port: i32, mut f: impl FnMut(&str)) -> R<()> {
+    let s = request(port, "GET", "/api/events", "")?.ok_or_else(|| Fail(3, NOT_RUNNING.into()))?;
+    for l in BufReader::new(s).lines() {
+        let Ok(l) = l else { break };
+        if let Some(j) = l.strip_prefix("data: ") { f(j); }
+    }
+    Ok(())
 }
 
 fn call(method: &str, path: &str, body: &str) -> R<Obj> { send(Config::load()?.http_port, method, path, body)?.ok_or_else(|| Fail(3, NOT_RUNNING.into())) }
@@ -152,16 +162,13 @@ impl Cli {
     }
 
     fn watch(&self) -> R<()> {
-        let s = request(Config::load()?.http_port, "GET", "/api/events", "")?.ok_or_else(|| Fail(3, NOT_RUNNING.into()))?;
         let mut last = String::new();
-        for l in BufReader::new(s).lines() {
-            let Ok(l) = l else { break };
-            let Some(j) = l.strip_prefix("data: ") else { continue };
-            if self.json { say(j); continue; }
-            let s = summary(&parse_object(j)?);
+        follow(Config::load()?.http_port, |j| {
+            if self.json { return say(j); }
+            let Ok(o) = parse_object(j) else { return };
+            let s = summary(&o);
             if s != last { say(&format!("{}  {s}", win::local_time())); last = s; }
-        }
-        Ok(())
+        })
     }
 
     fn change(&self, k: &str, v: Value) -> R<()> {
