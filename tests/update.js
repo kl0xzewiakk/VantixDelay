@@ -2,6 +2,7 @@
 'use strict';
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto'), assert = require('assert');
 const { execFile, execFileSync, spawn } = require('child_process'), { obs, platform, profile } = require('./fakes');
+// Two runs at once need their own VANTIXDELAY_SLOT and VANTIXDELAY_NEXT folder.
 const root = path.join(__dirname, '..'), SLOT = +process.env.VANTIXDELAY_SLOT || 0, work = path.join(root, '.test-work', 'update' + (SLOT || '')), sleep = ms => new Promise(r => setTimeout(r, ms)), NEW = '99.0.0';
 const dist = process.env.VANTIXDELAY_DIST || path.join(root, 'dist');
 const ps = (...a) => execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', ...a], { stdio: 'pipe' });
@@ -10,8 +11,8 @@ fs.rmSync(work, { recursive: true, force: true }); fs.mkdirSync(work, { recursiv
 // The "next release" is a folder with both programs in version 99.0.0, or it is built here from the same source.
 let next = process.env.VANTIXDELAY_NEXT;
 if (!next) {
-  const tree = path.join(work, 'next'); next = path.join(tree, 'dist'); for (const d of ['src', 'web', 'assets', 'build.ps1']) fs.cpSync(path.join(root, d), path.join(tree, d), { recursive: true });
-  const vf = path.join(tree, 'src', 'Version.cs'); fs.writeFileSync(vf, fs.readFileSync(vf, 'utf8').replace(/Version = "[\d.]+"/, `Version = "${NEW}"`));
+  const tree = path.join(work, 'next'); next = path.join(tree, 'dist'); for (const d of ['src', 'web', 'assets', 'build.ps1', 'build.rs', 'Cargo.toml', 'Cargo.lock']) fs.cpSync(path.join(root, d), path.join(tree, d), { recursive: true });
+  for (const f of ['Cargo.toml', 'Cargo.lock']) { const p = path.join(tree, f); fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace(/(name = "vantixdelay"\s(?:#.*\s)*version = )"[\d.]+"/, `$1"${NEW}"`)); }
   ps('-File', path.join(tree, 'build.ps1'));
 }
 const zipOf = (dir, name) => { const z = path.join(work, name); ps('-Command', `$ErrorActionPreference = 'Stop'; Compress-Archive '${dir}\\*.exe' '${z}'`); return fs.readFileSync(z); };

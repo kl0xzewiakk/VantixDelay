@@ -43,15 +43,15 @@ Older copies update to VantixDelay by themselves. Settings and stream keys stay,
 
 ## Resource use
 
-Measured in two runs with the window open and a 6 Mbps, 60 fps stream, on a 12-thread PC with 16 GB of RAM:
+Measured with version 1.2.15, with the window open and a 6 Mbps, 60 fps stream, on a 12-thread PC with 16 GB of RAM:
 
 | | CPU | Memory (working set) |
 |---|---|---|
-| Idle | 0.00–0.04% | 40 MB (0.24%) |
-| Live, 60 s buffer filling | 0.04–0.09% | 62 MB (0.38%) |
-| 30 s delay | 0.01–0.02% | 78–91 MB (0.48–0.56%) |
+| Idle | 0.03% | 26 MB (0.16%) |
+| Live, 60 s buffer filling | 0.04% | 34 MB (0.21%) |
+| 30 s delay | 0.00% | 36 MB (0.22%) |
 
-Sending video always takes a little CPU, so it is close to zero while streaming, not exactly zero. The buffer uses about 8 MB of RAM (32 MB before 1.2.14, when the table was measured); longer delays continue in a file in `%APPDATA%\VantixDelay` that is deleted when the stream ends. Run `node tests/measure.js` to measure your own PC.
+Sending video always takes a little CPU, so it is close to zero while streaming, not exactly zero. The buffer uses about 8 MB of RAM; longer delays continue in a file in `%APPDATA%\VantixDelay` that is deleted when the stream ends. Run `node tests/measure.js` to measure your own PC.
 
 ## Set up OBS
 
@@ -92,13 +92,14 @@ Without the plugin, use `VantixDelay.exe toggle` in a *System > Open* action: th
 powershell -ExecutionPolicy Bypass -File build.ps1
 node tests/e2e.js
 node tests/streamdeck.js
+cargo test --release
 ```
 
-The build uses the C# compiler that ships with Windows. The tests need Node.js.
+The app is written in Rust. The build needs Rust from [rustup.rs](https://rustup.rs); releases use the `x86_64-pc-windows-gnu` toolchain, which needs no Visual Studio. The tests need Node.js.
 
 ### Publish an update
 
-Change `Version` in [src/Version.cs](src/Version.cs) and push to `main`. When the tests pass, GitHub publishes the release and everyone's app updates itself. Pushes that keep the same version only run the tests.
+Change `version` in [Cargo.toml](Cargo.toml) and [Cargo.lock](Cargo.lock) and push to `main`. When the tests pass, GitHub publishes the release and everyone's app updates itself. Pushes that keep the same version only run the tests.
 
 ## Limits
 

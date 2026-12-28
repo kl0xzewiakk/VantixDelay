@@ -2,13 +2,18 @@ name: build
 on: [push, pull_request]
 permissions:
   contents: read
+env:
+  RUSTUP_TOOLCHAIN: 1.101.0-x86_64-pc-windows-gnu
 jobs:
   build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+        shell: powershell
       - run: ./build.ps1
         shell: powershell
+      - run: cargo test --release --locked
       - run: node tests/e2e.js
       - run: node tests/stability.js
       - run: node tests/update.js
@@ -23,6 +28,8 @@ jobs:
         shell: ${{ matrix.shell }}
     steps:
       - uses: actions/checkout@v4
+      - run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+        shell: powershell
       - name: Build this version, to install it as if it were the latest release
         shell: powershell
         run: |
@@ -59,7 +66,7 @@ jobs:
           foreach ($f in 'VantixDelay.exe', 'vdelay.exe', 'LightDelay.exe', 'ldelay.exe') { if (-not (Test-Path "$programs\LightDelay\$f")) { throw "$f is missing" } }
           if (Test-Path "$programs\VantixDelay") { throw 'Installed twice' }
           if ((Test-Path "$menu\LightDelay.lnk") -or -not (Test-Path "$menu\VantixDelay.lnk")) { throw 'Shortcut was not renamed' }
-  # Publishes a release when src/Version.cs has a version that is not released yet.
+  # Publishes a release when Cargo.toml has a version that is not released yet.
   release:
     needs: [build, install]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -71,9 +78,11 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+      - run: rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal
+        shell: powershell
       - shell: pwsh
         run: |
-          if ((Get-Content -Raw src/Version.cs) -notmatch 'Version = "(\d+\.\d+\.\d+)"') { throw 'No version in src/Version.cs' }
+          if ((Get-Content -Raw Cargo.toml) -notmatch '(?m)^version = "(\d+\.\d+\.\d+)"') { throw 'No version in Cargo.toml' }
           $v = $Matches[1]
           $tags = gh release list --limit 200 --json tagName --jq '.[].tagName'
           if ($LASTEXITCODE) { throw 'Could not list releases' }

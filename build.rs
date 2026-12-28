@@ -1,4 +1,4 @@
-//! Reads the version, and gives both programs their icon, version details and manifest. Windows' own resource compiler is
+//! Gives both programs their icon, version details and manifest. Windows' own resource compiler is
 //! not needed: the resources are written straight into an object file for the linker.
 use std::{env, fs, path::PathBuf};
 
@@ -64,12 +64,10 @@ fn object(res: &[(usize, usize, Vec<u8>)]) -> Vec<u8> {
 }
 
 fn main() {
-    for f in ["build.rs", "../src/Version.cs", "../src/app.manifest", "../assets/vantixdelay.ico"] { println!("cargo:rerun-if-changed={f}"); }
-    let s = fs::read_to_string("../src/Version.cs").expect("src/Version.cs");
-    let v = s.split("Version = \"").nth(1).and_then(|r| r.split('"').next()).expect("no version in src/Version.cs");
-    println!("cargo:rustc-env=VANTIX_VERSION={v}");
+    for f in ["build.rs", "src/app.manifest", "assets/vantixdelay.ico"] { println!("cargo:rerun-if-changed={f}"); }
 
-    let ico = fs::read("../assets/vantixdelay.ico").expect("icon");
+    let v = &env::var("CARGO_PKG_VERSION").unwrap();
+    let ico = fs::read("assets/vantixdelay.ico").expect("icon");
     let u16_at = |p: usize| u16::from_le_bytes([ico[p], ico[p + 1]]) as usize;
     let u32_at = |p: usize| u16_at(p) | u16_at(p + 2) << 16;
     let (mut res, mut group) = (Vec::new(), ico[..6].to_vec());
@@ -80,7 +78,7 @@ fn main() {
         res.push((3, i + 1, ico[u32_at(e + 12)..u32_at(e + 12) + u32_at(e + 8)].to_vec()));
     }
     res.push((14, 1, group));
-    let manifest = fs::read("../src/app.manifest").expect("manifest");
+    let manifest = fs::read("src/app.manifest").expect("manifest");
     for (bin, about) in [("VantixDelay", "VantixDelay"), ("vdelay", "VantixDelay command line")] {
         let mut r = res.clone();
         r.push((16, 1, version_info(v, &format!("{bin}.exe"), about)));

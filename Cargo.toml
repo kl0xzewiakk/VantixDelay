@@ -1,6 +1,8 @@
 [package]
 name = "vantixdelay"
-version = "0.0.0" # the real one is read from ../src/Version.cs by build.rs
+# Change this number and push to main: once the tests pass, GitHub publishes the release
+# and running copies of VantixDelay update themselves.
+version = "1.2.15"
 edition = "2021"
 publish = false
 

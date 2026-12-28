@@ -12,9 +12,9 @@ type Action = Box<dyn Fn() + Send + Sync>;
 
 pub struct Http { engine: Arc<Engine>, port: i32, clients: Mutex<Vec<Arc<Event>>>, on_show: Action, on_quit: Action }
 
-const DOCK: &str = include_str!("../../web/dock.html");
-const OVERLAY: &str = include_str!("../../web/overlay.html");
-const FONT: &[u8] = include_bytes!("../../assets/inter.woff2");
+const DOCK: &str = include_str!("../web/dock.html");
+const OVERLAY: &str = include_str!("../web/overlay.html");
+const FONT: &[u8] = include_bytes!("../assets/inter.woff2");
 
 pub fn start(engine: Arc<Engine>, on_show: Action, on_quit: Action) -> Result<(), String> {
     let port = lock(&engine.gate).cfg.http_port;
