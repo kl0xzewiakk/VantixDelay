@@ -1,0 +1,396 @@
+//! Takes the stream from OBS, keeps the last seconds of it and runs one output per destination.
+use crate::buffer::MediaBuffer;
+use crate::config::{Config, MAX_DELAY};
+use crate::json::{Obj, Value};
+use crate::output::Output;
+use crate::rtmp::{amf, Buf, Conn, Link, Msg};
+use crate::{lock, now, spawn, win};
+use std::io;
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// How much of the delay buffer stays in RAM. The rest goes to a file.
+const RAM_MB: usize = 8;
+
+pub struct Session {
+    pub id: u64,
+    key: String,
+    started_at: i64,
+    pub ended_at: i64,
+    pub ended: bool,
+    pub enhanced: bool,
+    saw_video: bool,
+    pub buf: MediaBuffer,
+    pub meta: Option<Vec<u8>>,
+    pub video: Option<Vec<u8>>,
+    pub audio: Option<Vec<u8>>,
+    /// The sound track Twitch uses for the VOD.
+    pub vod_audio: Option<Vec<u8>>,
+    pub outputs: Vec<Output>,
+}
+
+pub struct Inner {
+    pub cfg: Config,
+    pub cur: Option<Session>,
+    pub bytes_out: i64,
+    bytes_in: i64,
+    target: i32,
+    /// Sample shown on the overlay while no stream runs: live, adding, delayed or nothing.
+    preview: String,
+    listen_error: String,
+    ids: u64,
+}
+
+type Listener = Box<dyn Fn() + Send + Sync>;
+
+pub struct Engine {
+    pub gate: Mutex<Inner>,
+    changed: Mutex<Vec<Arc<Listener>>>,
+}
+
+pub struct DestStatus { pub id: String, pub name: String, pub platform: String, pub url: String, pub state: &'static str, pub error: String, pub has_key: bool, pub enabled: bool, pub delayed: bool, pub current: i32 }
+
+pub struct Snapshot {
+    pub state: &'static str,
+    pub error: String,
+    pub preview: String,
+    pub streaming: bool,
+    pub vod_track: bool,
+    pub target: i32,
+    pub current: i32,
+    pub remaining: i32,
+    pub buffered: i32,
+    pub uptime: i64,
+    pub bytes_in: i64,
+    pub bytes_out: i64,
+    pub destinations: Vec<DestStatus>,
+    pub cfg: Config,
+}
+
+impl Snapshot {
+    pub fn to_json(&self) -> Obj {
+        let c = &self.cfg;
+        let dests = self.destinations.iter().map(|x| Obj::new().with("id", &x.id[..]).with("name", &x.name[..]).with("platform", &x.platform[..]).with("url", &x.url[..])
+            .with("hasKey", x.has_key).with("enabled", x.enabled).with("delayed", x.delayed).with("state", x.state).with("current", x.current).with("error", &x.error[..]).into()).collect::<Vec<Value>>();
+        Obj::new().with("app", "VantixDelay").with("version", crate::VERSION)
+            .with("state", self.state).with("mode", &c.mode[..]).with("error", &self.error[..]).with("streaming", self.streaming).with("vodTrack", self.vod_track)
+            .with("target", self.target).with("current", self.current).with("remaining", self.remaining).with("lastDelay", c.last_delay).with("streamLag", c.stream_lag)
+            .with("bufferSeconds", c.buffer_seconds).with("buffered", self.buffered)
+            .with("uptime", self.uptime).with("bytesIn", self.bytes_in).with("bytesOut", self.bytes_out).with("destinations", dests)
+            .with("overlay", Obj::new().with("theme", &c.theme[..]).with("position", &c.position[..]).with("showLive", c.show_live).with("popup", c.popup)
+                .with("badge", c.badge).with("icon", c.icon).with("iconMinimal", c.icon_minimal).with("iconMatch", c.icon_match)
+                .with("liveGreen", c.live_green).with("motion", c.motion).with("badgeSize", &c.size[..])
+                .with("accent", &c.accent[..]).with("radius", c.radius).with("opacity", c.opacity).with("lang", &c.lang[..]).with("preview", &self.preview[..]))
+    }
+}
+
+/// Ends the session when its connection does, also if the thread ever panics.
+struct Ending(Arc<Engine>, Option<u64>);
+impl Drop for Ending { fn drop(&mut self) { if let Some(id) = self.1 { self.0.end(id); } } }
+
+impl Engine {
+    pub fn new(cfg: Config) -> Arc<Self> {
+        Arc::new(Engine {
+            gate: Mutex::new(Inner { cfg, cur: None, bytes_out: 0, bytes_in: 0, target: 0, preview: String::new(), listen_error: String::new(), ids: 0 }),
+            changed: Mutex::new(Vec::new()),
+        })
+    }
+
+    pub fn on_change(&self, f: impl Fn() + Send + Sync + 'static) { lock(&self.changed).push(Arc::new(Box::new(f))); }
+
+    /// Never call this while holding the gate.
+    pub fn raise_changed(&self) { for f in lock(&self.changed).clone() { f(); } }
+
+    pub fn start(self: &Arc<Self>) -> Result<(), String> {
+        let port = lock(&self.gate).cfg.rtmp_port;
+        // Loopback only: nothing on the network can publish to or read from VantixDelay.
+        match win::listen(port as u16, 4) {
+            Ok(l) => { let e = self.clone(); spawn("rtmp", move || e.accept(l)); Ok(()) }
+            Err(_) => {
+                let m = format!("Port {port} is already used by another program. Close it or change the RTMP port in Settings.");
+                lock(&self.gate).listen_error = m.clone();
+                self.raise_changed();
+                Err(m)
+            }
+        }
+    }
+
+    fn accept(self: Arc<Self>, l: TcpListener) {
+        loop {
+            match l.accept() {
+                Ok((t, _)) => { let e = self.clone(); spawn("ingest", move || { let _ = e.ingest(t); }); }
+                Err(_) => std::thread::sleep(Duration::from_millis(200)),
+            }
+        }
+    }
+
+    fn ingest(self: Arc<Self>, t: TcpStream) -> io::Result<()> {
+        let mut session = Ending(self.clone(), None);
+        t.set_nodelay(true)?;
+        win::receive_buffer(&t, 262144);
+        t.set_read_timeout(Some(Duration::from_secs(20)))?;
+        t.set_write_timeout(Some(Duration::from_secs(10)))?;
+        let t = Arc::new(t);
+        let mut c = Conn::new(Link::plain(t.clone()));
+        let out = c.out.clone();
+        c.server_handshake()?;
+        loop {
+            let m = c.read()?;
+            if m.kind != 20 && m.kind != 17 {
+                if let Some(id) = session.1 { self.media(id, m)?; }
+                continue;
+            }
+            let a = amf(if m.kind == 17 { m.data.get(1..).unwrap_or(&[]) } else { m.data })?;
+            let Some(Value::Str(cmd)) = a.first() else { continue };
+            let tx = match a.get(1) { Some(Value::Num(n)) => *n, _ => 0.0 };
+            match &cmd[..] {
+                "connect" => {
+                    out.control(5, Buf::new().u32(2500000))?;
+                    out.control(6, Buf::new().u32(2500000).u8(2))?;
+                    out.large_chunks()?;
+                    out.command(0, Buf::new().str("_result").num(tx)
+                        .obj().prop("fmsVer").str("FMS/3,0,1,123").prop("capabilities").num(31.0).end()
+                        .obj().prop("level").str("status").prop("code").str("NetConnection.Connect.Success")
+                        .prop("description").str("Connection succeeded.").prop("objectEncoding").num(0.0).end())?;
+                }
+                "createStream" => out.command(0, Buf::new().str("_result").num(tx).null().num(1.0))?,
+                "releaseStream" | "FCPublish" => out.command(0, Buf::new().str("_result").num(tx).null().u8(6))?,
+                "publish" => {
+                    let key = match a.get(3) { Some(Value::Str(s)) => s, _ => "" };
+                    if session.1.is_none() { session.1 = self.begin(key); }
+                    let ok = session.1.is_some();
+                    out.command(1, Buf::new().str("onStatus").num(0.0).null().obj()
+                        .prop("level").str(if ok { "status" } else { "error" })
+                        .prop("code").str(if ok { "NetStream.Publish.Start" } else { "NetStream.Publish.BadName" })
+                        .prop("description").str(if ok { "Publishing" } else { "VantixDelay is already receiving a stream" }).end())?;
+                    if !ok { return Ok(()); }
+                    t.set_read_timeout(None)?;
+                }
+                "FCUnpublish" | "deleteStream" | "closeStream" if session.1.is_some() => return Ok(()),
+                "play" => return Ok(()), // VantixDelay only accepts publishers
+                _ => {}
+            }
+        }
+    }
+
+    fn begin(self: &Arc<Self>, key: &str) -> Option<u64> {
+        let key = if key == crate::LOCAL_KEY || key == crate::OLD_LOCAL_KEY { "" } else { key }; // never forwarded to a platform
+        let id = {
+            let mut g = lock(&self.gate);
+            if g.cur.as_ref().is_some_and(|s| !s.ended) { return None; }
+            if let Some(old) = g.cur.take() { for o in &old.outputs { o.stop(); } }
+            g.ids += 1;
+            let id = g.ids;
+            g.cur = Some(Session {
+                id, key: key.into(), started_at: now(), ended_at: 0, ended: false, enhanced: false, saw_video: false, buf: MediaBuffer::new(RAM_MB),
+                meta: None, video: None, audio: None, vod_audio: None, outputs: Vec::new(),
+            });
+            g.preview.clear(); // viewers must never see the sample
+            g.bytes_in = 0;
+            g.bytes_out = 0;
+            self.sync(&mut g);
+            id
+        };
+        self.raise_changed();
+        Some(id)
+    }
+
+    fn end(&self, id: u64) {
+        {
+            let mut g = lock(&self.gate);
+            let Some(s) = g.cur.as_mut().filter(|s| s.id == id) else { return };
+            s.ended = true;
+            s.ended_at = now();
+            for o in &mut s.outputs { o.on_media(); }
+            if s.outputs.is_empty() { g.cur = None; }
+        }
+        self.raise_changed();
+    }
+
+    pub fn output_done(&self, sid: u64, uid: u64) {
+        {
+            let mut g = lock(&self.gate);
+            if let Some(s) = g.cur.as_mut().filter(|s| s.id == sid) {
+                s.outputs.retain(|o| o.uid != uid);
+                if s.ended && s.outputs.is_empty() { g.cur = None; }
+            }
+        }
+        self.raise_changed();
+    }
+
+    fn media(&self, id: u64, m: Msg) -> io::Result<()> {
+        let d = m.data;
+        if d.is_empty() || !matches!(m.kind, 8 | 9 | 18) { return Ok(()); }
+        let (mut key, mut enhanced, mut track, mut cts) = (false, false, 0u8, 0);
+        let header;
+        if m.kind == 9 {
+            enhanced = d[0] & 0x80 != 0; // Enhanced RTMP: HEVC, AV1, VP9
+            let (frame, low) = (d[0] >> 4 & 7, d[0] & 15);
+            if enhanced { header = low == 0; key = frame == 1 && (low == 1 || low == 3); }
+            else { header = low == 7 && d.len() > 1 && d[1] == 0; key = frame == 1 && !header; }
+            // HEVC and H.264 carry a display offset
+            let at = if !enhanced { 2 } else if low == 1 && d.len() > 5 && &d[1..3] == b"hv" { 5 } else { 0 };
+            if at > 0 && !header && d.len() > at + 2 { cts = i32::from_be_bytes([d[at], d[at + 1], d[at + 2], 0]) >> 8; }
+        } else if m.kind == 8 {
+            // Enhanced RTMP, one packet of an additional track: 0x95, kind, codec (4 bytes), track number
+            if d[0] == 0x95 {
+                if d.len() < 8 || d[1] >> 4 != 0 || d[6] != 1 { return Ok(()); }
+                track = 1;
+                header = d[1] & 15 == 0;
+            } else {
+                header = d[0] >> 4 == 10 && d.len() > 1 && d[1] == 0 || d[0] >> 4 == 9 && d[0] & 15 == 0;
+            }
+        } else {
+            header = matches!(amf(d)?.first(), Some(Value::Str(s)) if s == "@setDataFrame" || s == "onMetaData");
+        }
+
+        let mut g = lock(&self.gate);
+        let g = &mut *g;
+        let Some(s) = g.cur.as_mut().filter(|s| s.id == id) else { return Ok(()) };
+        let now = now();
+        g.bytes_in += d.len() as i64;
+        s.enhanced |= enhanced;
+        s.saw_video |= m.kind == 9;
+        if header {
+            let slot = match (m.kind, track) { (9, _) => &mut s.video, (8, 0) => &mut s.audio, (8, _) => &mut s.vod_audio, _ => &mut s.meta };
+            if slot.replace(d.to_vec()).is_none() { return Ok(()); } // outputs send the first headers when they connect
+        }
+        // Audio-only streams can be cut anywhere.
+        if m.kind == 8 && track == 0 && !header && !s.saw_video && now - s.started_at > 3000 { key = true; }
+        s.buf.append(m.kind, key, m.ts, now, d, cts, track);
+        if s.buf.next() & 63 == 0 {
+            let mut keep = if g.cfg.mode == "instant" { g.cfg.buffer_seconds as i64 * 1000 } else { 0 };
+            for o in &s.outputs { keep = keep.max(o.applied).max(o.target); }
+            s.buf.trim(now - keep - 10000);
+        }
+        for o in &mut s.outputs { o.on_media(); }
+        Ok(())
+    }
+
+    // ---- control surface (window, HTTP API, hotkeys) ----
+
+    pub fn set_delay(self: &Arc<Self>, seconds: i32) {
+        {
+            let mut g = lock(&self.gate);
+            // A total below the normal lag is impossible, so the smallest delay is one second more.
+            let s = if seconds <= 0 { 0 } else { seconds.clamp(g.cfg.stream_lag + 1, MAX_DELAY) };
+            g.target = s;
+            let save = s > 0 && g.cfg.last_delay != s;
+            if save { g.cfg.last_delay = s; }
+            self.sync(&mut g);
+            if save { let _ = g.cfg.save(); } // remembering the last value is never worth interrupting a stream
+        }
+        self.raise_changed();
+    }
+
+    pub fn toggle(self: &Arc<Self>) {
+        let next = { let g = lock(&self.gate); if g.target > 0 { 0 } else { g.cfg.last_delay } };
+        self.set_delay(next);
+    }
+
+    pub fn adjust(self: &Arc<Self>, by: i32) {
+        let next = {
+            let g = lock(&self.gate);
+            let n = if g.target > 0 { g.target } else { g.cfg.stream_lag } + by;
+            if n <= g.cfg.stream_lag { 0 } else { n }
+        };
+        self.set_delay(next);
+    }
+
+    /// Shows a sample on the overlay in OBS while no stream runs. It ends by itself when one starts.
+    pub fn set_preview(&self, s: &str) -> Result<(), String> {
+        let s = if s == "off" { "" } else { s };
+        if !["", "live", "adding", "delayed"].contains(&s) { return Err("preview must be one of: live, adding, delayed, off.".into()); }
+        {
+            let mut g = lock(&self.gate);
+            if !s.is_empty() && g.cur.is_some() { return Err("The preview only works while no stream is running.".into()); }
+            g.preview = s.into();
+        }
+        self.raise_changed();
+        Ok(())
+    }
+
+    pub fn apply(self: &Arc<Self>, change: &Obj) -> Result<(), String> {
+        {
+            let mut g = lock(&self.gate);
+            let mut c = g.cfg.clone();
+            c.apply(change)?;
+            c.save()?;
+            g.cfg = c;
+            if g.target > 0 { g.target = g.target.max(g.cfg.stream_lag + 1); }
+            self.sync(&mut g);
+        }
+        self.raise_changed();
+        Ok(())
+    }
+
+    /// Makes the running outputs match the configured destinations.
+    fn sync(self: &Arc<Self>, g: &mut Inner) {
+        let added = added(g);
+        let Inner { cfg, cur, ids, .. } = g;
+        let Some(s) = cur else { return };
+        if s.ended && s.outputs.is_empty() { return; }
+        let Session { outputs, buf, key, .. } = s;
+        outputs.retain_mut(|o| match cfg.find(&o.id) {
+            Some(d) if d.enabled && o.matches(d, key) => { o.retarget(if d.delayed { added } else { 0 }, buf); true }
+            _ => { o.stop(); false }
+        });
+        if s.ended {
+            if s.outputs.is_empty() { *cur = None; }
+            return;
+        }
+        for d in &cfg.destinations {
+            if !d.enabled || s.outputs.iter().any(|o| o.id == d.id) { continue; }
+            *ids += 1;
+            let o = Output::new(*ids, d, &s.key, if d.delayed { added } else { 0 });
+            o.start(self.clone(), s.id);
+            s.outputs.push(o);
+        }
+    }
+
+    pub fn snap(&self) -> Snapshot {
+        let g = lock(&self.gate);
+        let now = now();
+        let s = g.cur.as_ref();
+        // The total viewers see for a delay added here, in seconds.
+        let total = |added: i64| if added > 0 { (added / 1000) as i32 + g.cfg.stream_lag } else { 0 };
+        let (mut applied, mut remaining, mut pending, mut any) = (0, 0, false, false);
+        let mut destinations = Vec::new();
+        for d in &g.cfg.destinations {
+            let mut x = DestStatus {
+                id: d.id.clone(), name: d.name.clone(), platform: d.platform.clone(), url: d.url.clone(), has_key: !d.key.is_empty(), enabled: d.enabled, delayed: d.delayed,
+                state: if d.enabled { "waiting" } else { "off" }, error: String::new(), current: 0,
+            };
+            if let Some((s, o)) = s.and_then(|s| s.outputs.iter().find(|o| o.id == d.id).map(|o| (s, o))) {
+                x.state = o.state;
+                x.error = o.error.clone();
+                x.current = if o.started { total(o.applied) } else { 0 };
+                if d.delayed {
+                    any = true;
+                    if o.started { applied = applied.max(o.applied); }
+                    let rem = o.remaining(now, &s.buf);
+                    remaining = remaining.max(rem);
+                    pending |= o.applied != o.target || rem > 0;
+                }
+            }
+            destinations.push(x);
+        }
+        let state = match s {
+            None => "offline",
+            Some(_) if !any => "live",
+            Some(_) if pending => if added(&g) > applied { "buffering" } else { "switching" },
+            Some(_) => if g.target > 0 { "delayed" } else { "live" },
+        };
+        Snapshot {
+            state, error: g.listen_error.clone(), preview: g.preview.clone(), streaming: s.is_some_and(|s| !s.ended), vod_track: s.is_some_and(|s| s.vod_audio.is_some()),
+            target: g.target, current: if any { total(applied) } else if s.is_none() { g.target } else { 0 }, remaining: ((remaining + 999) / 1000) as i32,
+            buffered: s.filter(|s| s.buf.next() > s.buf.first).map_or(0, |s| ((now - s.buf.at(s.buf.first).at) / 1000) as i32),
+            uptime: s.map_or(0, |s| (if s.ended { s.ended_at } else { now } - s.started_at) / 1000),
+            bytes_in: g.bytes_in, bytes_out: g.bytes_out, destinations, cfg: g.cfg.clone(),
+        }
+    }
+}
+
+/// What VantixDelay itself has to add to reach the chosen total, in milliseconds.
+fn added(g: &Inner) -> i64 { if g.target > 0 { (g.target - g.cfg.stream_lag) as i64 * 1000 } else { 0 } }

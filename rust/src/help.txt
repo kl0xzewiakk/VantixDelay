@@ -1,0 +1,50 @@
+VantixDelay {VERSION} - change stream delay while you are live
+
+Usage: vdelay <command> [options]
+
+Delay
+  set <seconds>            Set the delay (0-600)
+  on                       Turn on the last delay you used
+  off | live               Drop the delay and go back to live
+  toggle                   Switch between live and the last delay
+  add <seconds>            Increase the delay
+  sub <seconds>            Decrease the delay
+
+Status
+  status                   Show the current state
+  watch                    Print a line whenever something changes
+
+Destinations
+  dest list
+  dest add <platform>      twitch, youtube, kick, tiktok or custom
+  dest edit <id>
+      --url <rtmp url>     Server URL
+      --key-prompt         Type the stream key without showing it
+      --key-stdin          Read the stream key from standard input
+      --clear-key          Use the stream key OBS sends
+      --name <name>
+      --delayed yes|no     Whether delay applies to this destination
+  dest enable <id>
+  dest disable <id>
+  dest remove <id>
+
+Settings
+  mode instant|overlay     instant buffers all the time, overlay only on demand
+  lag <seconds>            Your normal stream lag (0-60). Delays then mean the total viewers see
+  buffer <seconds>         Delay available right away in instant mode (5-600)
+  preview live|adding|delayed|off
+                           Show a sample on the overlay in OBS while no stream runs
+  obs-vod                  Unlock the Twitch VOD Track option in OBS for VantixDelay
+  config                   Show settings
+  config <name> <value>    Change one, for example: config rtmpPort 1936
+
+App
+  start                    Open the VantixDelay window
+  run                      Run without a window, until Ctrl+C
+  stop                     Quit VantixDelay
+
+Options
+  --json                   Machine-readable output
+  --version, --help
+
+Exit codes: 0 ok, 1 invalid request, 2 bad usage, 3 not running
