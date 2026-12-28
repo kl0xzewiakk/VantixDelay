@@ -109,7 +109,7 @@ test(4, 'a stream can start already delayed, with 5-hour timestamps', async () =
   o.stop(); await sleep(700); await cli(['set', '4']); A.frames = []; const c = A.connects, x = await obs({ t0: 18000000 }); await sleep(2000); assert.equal(A.connects, c, 'connected too early'); await sleep(4000); near(lag(x, A), 4, 0.15, 'lag'); assert.equal(A.frames[0].n, 0); continuous(A, 'A'); await cli(['live']); await sleep(1500); x.stop(); await sleep(500);
 });
 test(3, 'a missing stream key is explained, and the VantixDelay key never leaves this PC', async () => {
-  A.keys.length = 0; const c = A.connects, x = await obs({ key: 'lightdelay-local-key' /* the name before 1.2.3 */ }); await sleep(1500); let t = (await status()).destinations.find(d => d.id === 'twitch'); assert.equal(A.connects, c); assert.match(t.error, /No stream key/);
+  A.keys.length = 0; const c = A.connects, x = await obs({ key: 'lightdelay-local-key' /* the name before 1.2.3 */ }); await sleep(2500); /* the delay is still 3 s, so it connects 1.5 s after the start */ let t = (await status()).destinations.find(d => d.id === 'twitch'); assert.equal(A.connects, c); assert.match(t.error, /No stream key/);
   await cli(['dest', 'edit', 'twitch', '--key-stdin'], 'saved-key\n'); await sleep(1500); t = (await status()).destinations.find(d => d.id === 'twitch'); assert.equal(t.state, 'live'); assert.deepEqual(A.keys, ['saved-key']); await cli(['live']); await sleep(1500); x.stop(); await sleep(500);
 });
 test(4, 'keyframes that are too far apart are reported', async () => {
