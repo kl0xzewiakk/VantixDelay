@@ -151,6 +151,7 @@ impl Cli {
         if self.json { return say(&Value::from(d).write()); }
         say(&summary(&d));
         if !d.str("error", "").is_empty() { say(&format!("Problem:   {}", d.str("error", ""))); }
+        if d.int("keyframeGap", 0) > 0 { say(&format!("Warning:   OBS sends a keyframe every {:.1}s, platforms want 2s. See Setup, step 4.", d.int("keyframeGap", 0) as f64 / 1000.0)); }
         let mode = d.str("mode", "");
         say(&format!("Mode:      {mode}{}", if mode == "instant" { format!(" ({}s buffer)", d.int("bufferSeconds", 0)) } else { String::new() }));
         if d.int("streamLag", 0) > 0 { say(&format!("Lag:       {}s, counted in the delay", d.int("streamLag", 0))); }

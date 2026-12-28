@@ -57,7 +57,7 @@ Sending video always takes a little CPU, so it is close to zero while streaming,
 
 1. **Settings > Stream:** choose *Custom*, and set the server to `rtmp://127.0.0.1:1935/live` and the stream key to `vantixdelay-local-key`. Both have a copy button under **Setup** in VantixDelay.
 2. **Your Twitch key:** paste it in VantixDelay under **Setup**. (Putting it straight in the Stream Key box in OBS also works.)
-3. **Settings > Output:** set the keyframe interval to 2 s. That is the longest you wait for a change.
+3. **Settings > Output:** set *Output Mode* to *Advanced*, and on the *Streaming* tab set the keyframe interval to 2 s. Advanced has its own settings, so choose your encoder and bitrate there again. Simple mode has no such setting, and with a custom server OBS then uses about 4 s at 60 fps. Twitch can show that as unstable, and a delay takes longer to switch. VantixDelay warns you when keyframes are too far apart.
 4. For other platforms, open **Multi-stream** in VantixDelay and paste their server URL and key.
 5. Optional: add `http://127.0.0.1:7788/overlay` as a 1920x1080 Browser Source, and `http://127.0.0.1:7788/` as a Custom Browser Dock. To place the overlay before you go live, turn on **Overlay > Show in OBS without a stream**.
 

@@ -112,6 +112,11 @@ test(3, 'a missing stream key is explained, and the VantixDelay key never leaves
   A.keys.length = 0; const c = A.connects, x = await obs({ key: 'lightdelay-local-key' /* the name before 1.2.3 */ }); await sleep(1500); let t = (await status()).destinations.find(d => d.id === 'twitch'); assert.equal(A.connects, c); assert.match(t.error, /No stream key/);
   await cli(['dest', 'edit', 'twitch', '--key-stdin'], 'saved-key\n'); await sleep(1500); t = (await status()).destinations.find(d => d.id === 'twitch'); assert.equal(t.state, 'live'); assert.deepEqual(A.keys, ['saved-key']); await cli(['live']); await sleep(1500); x.stop(); await sleep(500);
 });
+test(4, 'keyframes that are too far apart are reported', async () => {
+  const x = await obs({ gop: 78 }); await sleep(3600); assert.equal((await status()).keyframeGap, 0, 'one long gap is not enough'); await sleep(2400);
+  near((await status()).keyframeGap, 2600, 5, 'gap'); assert.match((await cli(['status'])).out, /keyframe every 2\.6s/); x.stop(); await sleep(500); assert.equal((await status()).keyframeGap, 0, 'after the stream');
+  const z = await obs({ gop: 60 }); await sleep(6500); assert.equal((await status()).keyframeGap, 0, '2 s is fine'); z.stop(); await sleep(500);
+});
 test(4, 'control API refuses other sites', async () => {
   assert.equal(await post('/api/toggle', '', { Origin: 'https://evil.example' }), 403); assert.equal(await post('/api/toggle', '', { Host: 'evil.example:' + HTTP }), 403); assert.equal(await post('/api/delay', '{"seconds":9999}'), 400); assert.equal(await post('/api/delay', '{bad'), 400); assert.equal((await status()).target, 0);
 });

@@ -27,6 +27,7 @@ pub mod theme {
     pub const SELECT: Color = 0xFF3B326A;
     pub const GREEN: Color = 0xFF5FD6A0;
     pub const RED: Color = 0xFFF08A8A;
+    pub const AMBER: Color = 0xFFF0C070;
 }
 
 #[derive(Clone, Copy, Debug, Default)]

@@ -405,9 +405,10 @@ impl App {
     }
 
     fn tick(&mut self) {
+        let gap = self.snap.keyframe_gap;
         self.snap = self.engine.snap();
         if !self.toast.is_empty() && now() > self.toast_until { self.toast.clear(); self.invalidate(); }
-        else if self.snap.state == "buffering" || self.page == "settings" { self.invalidate(); }
+        else if self.snap.state == "buffering" || self.page == "settings" || gap != self.snap.keyframe_gap { self.invalidate(); }
         else {
             let (x, k) = (((self.size().0 - 390.0) * self.scale) as i32, self.scale);
             unsafe { InvalidateRect(self.hwnd, &RECT { left: x, top: 0, right: x + (390.0 * k) as i32 + 2, bottom: (TOP * k) as i32 }, 0); }

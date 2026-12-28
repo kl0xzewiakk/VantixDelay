@@ -217,6 +217,13 @@ impl App {
 
         let (problem, lag) = (self.problem(), self.snap.cfg.stream_lag);
         if !problem.is_empty() { p.draw(&problem, cx, y + 594.0, 12.5, Semi, RED, 0, false, w - SIDE - 60.0); }
+        else if self.snap.keyframe_gap > 0 {
+            let g = self.snap.keyframe_gap as f64 / 1000.0;
+            let s = self.t(&format!("OBS sends a keyframe every {g:.1}s, platforms want 2s. Click to see how to fix it."), &format!("OBS envoie une image clé toutes les {g:.1} s au lieu de 2 s. Cliquez pour corriger.")).to_string();
+            p.draw(&s, cx, y + 594.0, 12.5, Semi, if self.is_hot("keygap") { TEXT } else { AMBER }, 0, false, w - SIDE - 60.0);
+            let tw = p.measure(&s, 12.5, Semi).min(w - SIDE - 60.0);
+            self.on(r(cx - tw / 2.0, y + 582.0, tw, 24.0), "keygap", |a| { a.page = "setup"; a.scroll = 0.0; });
+        }
         else if self.snap.state == "offline" { p.centre(self.t("Waiting for OBS. See Setup if this is your first time.", "En attente d'OBS. Voir Installation pour la première utilisation."), cx, y + 594.0, 12.5, Regular, MUTE); }
         else if target > 0 && lag > 0 {
             let n = target - lag;
@@ -593,7 +600,14 @@ impl App {
         section(p, self.t("3. Other platforms (optional)", "3. Autres plateformes (facultatif)"), y);
         y = para(self.t("For YouTube, Kick or TikTok, open Multi-stream and paste their server URL and key.", "Pour YouTube, Kick ou TikTok, ouvrez Multi-stream et collez leur URL et leur clé."), y + 16.0) + 22.0;
         section(p, self.t("4. Set a keyframe interval of 2 seconds", "4. Réglez l'intervalle d'images clés à 2 secondes"), y);
-        y = para(self.t("In OBS under Settings > Output. VantixDelay switches on keyframes, so this is the longest you wait for a change.", "Dans OBS, Paramètres > Sortie. VantixDelay bascule sur les images clés : c'est donc l'attente maximale."), y + 16.0) + 22.0;
+        y = para(self.t("In OBS open Settings > Output, set Output Mode to Advanced, and on the Streaming tab set Keyframe Interval to 2 s. Advanced has its own settings, so choose your encoder and bitrate there again.", "Dans OBS, ouvrez Paramètres > Sortie, mode Avancé, onglet Streaming, et réglez l'intervalle d'images clés à 2 s. Ce mode a ses propres réglages : choisissez-y à nouveau l'encodeur et le débit."), y + 16.0) + 6.0;
+        y = para(self.t("Simple mode has no such setting, and with a custom server OBS then uses about 4 s at 60 fps. Twitch can show that as unstable, and a delay takes longer to switch.", "Le mode Simple n'a pas ce réglage : avec un serveur personnalisé, OBS utilise alors environ 4 s à 60 i/s. Twitch peut l'afficher comme instable et le délai met plus de temps à changer."), y) + 6.0;
+        if self.snap.keyframe_gap > 0 {
+            let g = self.snap.keyframe_gap as f64 / 1000.0;
+            p.text(self.t(&format!("Now: a keyframe every {g:.1}s. Stop the stream to change it."), &format!("Actuellement : une image clé toutes les {g:.1} s. Arrêtez le direct pour changer.")), x, y + 14.0, 13.5, Semi, AMBER);
+            y += 30.0;
+        }
+        y += 16.0;
         section(p, self.t("5. Go live as usual", "5. Lancez le direct comme d'habitude"), y);
         y = para(self.t("Keep VantixDelay open while you stream. When you turn a delay on, viewers see the last seconds again. When you turn it off, they skip ahead to live.", "Laissez VantixDelay ouvert pendant le direct. À l'activation, les spectateurs revoient les dernières secondes. À la désactivation, ils reviennent au direct."), y + 16.0) + 22.0;
         section(p, self.t("Optional: music live, but not in the Twitch VOD", "Facultatif : musique en direct, mais pas dans la VOD Twitch"), y);
