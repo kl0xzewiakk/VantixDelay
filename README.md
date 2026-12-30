@@ -9,6 +9,8 @@ Add, change or remove stream delay while you are live, without restarting OBS. V
 - **OBS overlay:** one small pill that shows `LIVE` or your delay, and widens for a moment when it changes. 6 styles and 12 colours, updated in OBS right away.
 - **Twitch VOD track:** passes on the second sound track from OBS 30.2 or later, so music can stay in the live stream and out of the VOD. See **Setup** in the app.
 - **OBS dock**, Stream Deck commands and global hotkeys.
+- **Says what is wrong:** it warns when OBS sends keyframes too rarely, or a higher bitrate than Kick accepts.
+- **English, French and Polish.** It can start with Windows and wait in the notification area.
 - **Private:** it only listens on your own PC. There is no account and no telemetry (only the update check contacts GitHub), and saved stream keys are encrypted for your Windows user.
 
 ## Install

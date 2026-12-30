@@ -5,6 +5,7 @@ use crate::{paths, win};
 pub const MAX_DELAY: i32 = 600;
 pub const MAX_LAG: i32 = 60;
 pub const PLATFORMS: &[&str] = &["twitch", "youtube", "kick", "tiktok", "custom"];
+pub const LANGS: &[&str] = &["en", "fr", "pl"];
 pub const THEMES: &[&str] = &["clean", "light", "outline", "dark", "dark-glass", "light-glass"];
 pub const SIZES: &[&str] = &["s", "m", "l", "xl"];
 pub const ACCENTS: &[&str] = &["red", "orange", "yellow", "lime", "green", "teal", "cyan", "blue", "indigo", "violet", "pink", "white"];
@@ -98,16 +99,22 @@ fn unprotect(s: &str) -> String {
     unbase64(s).and_then(|b| win::unprotect(&b, ENTROPY)).and_then(|b| String::from_utf8(b).ok()).unwrap_or_default()
 }
 
+fn copy_file() -> std::path::PathBuf { paths::home().join("config.json.bak") }
+
 impl Config {
     pub fn load() -> Result<Config, String> {
         let mut c = Config::default();
         let f = paths::config_file();
         if !f.exists() {
+            c.lang = win::language().into();
             for (i, p) in ["twitch", "tiktok", "kick"].into_iter().enumerate() { c.destinations.push(make(p.into(), p, i == 0)); }
             return Ok(c);
         }
         let raw = std::fs::read(&f).map_err(|e| format!("Cannot read {}: {e}", f.display()))?;
-        let d = parse_object(&String::from_utf8_lossy(&raw)).map_err(|e| format!("Cannot read {}: {e}", f.display()))?;
+        // A power cut can leave the file empty or cut off. The copy from the last start takes over then.
+        let d = parse_object(&String::from_utf8_lossy(&raw))
+            .or_else(|e| std::fs::read(copy_file()).ok().and_then(|b| parse_object(&String::from_utf8_lossy(&b)).ok()).ok_or(e))
+            .map_err(|e| format!("Cannot read {}: {e}", f.display()))?;
         let port = |k, def| Some(d.int(k, def)).filter(|p| (1..65536).contains(p)).unwrap_or(def);
         c.rtmp_port = port("rtmpPort", 1935);
         c.http_port = port("httpPort", 7788);
@@ -115,7 +122,7 @@ impl Config {
         c.buffer_seconds = d.int("bufferSeconds", 60).clamp(5, MAX_DELAY);
         c.stream_lag = d.int("streamLag", 0).clamp(0, MAX_LAG);
         c.last_delay = d.int("lastDelay", 30).clamp(c.stream_lag + 1, MAX_DELAY);
-        c.lang = one_of(d.str("lang", ""), &["en", "fr"], "en");
+        c.lang = one_of(d.str("lang", ""), LANGS, "en");
         c.close_to_tray = d.bool("closeToTray", false);
         c.hotkeys = d.bool("hotkeys", false);
         c.auto_update = d.bool("autoUpdate", true);
@@ -150,6 +157,12 @@ impl Config {
             }
         }
         Ok(c)
+    }
+
+    /// Called at every start: keeps a copy of settings that can be read.
+    pub fn keep_copy() {
+        let Ok(b) = std::fs::read(paths::config_file()) else { return };
+        if parse_object(&String::from_utf8_lossy(&b)).is_ok() { let _ = std::fs::write(copy_file(), b); }
     }
 
     pub fn find(&self, id: &str) -> Option<&Destination> { self.destinations.iter().find(|d| d.id.to_lowercase() == id.to_lowercase()) }
@@ -248,7 +261,7 @@ impl Config {
             match k {
                 "op" => {}
                 "mode" => self.mode = choice(&["instant", "overlay"])?,
-                "lang" => self.lang = choice(&["en", "fr"])?,
+                "lang" => self.lang = choice(LANGS)?,
                 "overlayTheme" => self.theme = choice(THEMES)?,
                 "overlayPosition" => self.position = choice(POSITIONS)?,
                 "bufferSeconds" => self.buffer_seconds = range(5, MAX_DELAY)?,
@@ -273,6 +286,7 @@ impl Config {
                 _ => return Err(format!("Unknown setting '{k}'.")),
             }
         }
+        if self.rtmp_port == self.http_port { return Err("The RTMP port and the control port must be different.".into()); }
         Ok(())
     }
 }

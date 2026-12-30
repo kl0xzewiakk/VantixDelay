@@ -14,6 +14,9 @@ use std::time::Duration;
 const RAM_MB: usize = 8;
 /// Platforms ask for a keyframe every 2 s. Anything clearly above that is worth a warning.
 const LONG_GAP: i64 = 2500;
+/// What Kick documents as its highest bitrate, and where its servers really cut the connection (picture and sound together).
+pub const KICK_LIMIT: i64 = 8000;
+const KICK_CUTS: i64 = 8500;
 
 pub struct Session {
     pub id: u64,
@@ -26,6 +29,9 @@ pub struct Session {
     last_key: Option<i64>,
     /// The last few distances between keyframes, in milliseconds.
     key_gaps: [i64; 4],
+    /// Start and size of the running measurement, and the last two results in kb/s.
+    rate: (i64, i64),
+    rates: [i64; 2],
     pub buf: MediaBuffer,
     pub meta: Option<Vec<u8>>,
     pub video: Option<Vec<u8>>,
@@ -36,6 +42,16 @@ pub struct Session {
 }
 
 impl Session {
+    fn count(&mut self, bytes: usize, now: i64) {
+        self.rate.1 += bytes as i64;
+        let ms = now - self.rate.0;
+        if ms < 4000 { return; }
+        self.rates = [self.rates[1], self.rate.1 * 8 / ms];
+        self.rate = (now, 0);
+    }
+    /// What OBS sends, in kb/s. The lower of two results, so one burst is not taken for a high bitrate.
+    pub fn bitrate(&self) -> i64 { if self.rates[0] > 0 { self.rates[0].min(self.rates[1]) } else { self.rates[1] } }
+    pub fn too_much_for_kick(&self) -> bool { self.bitrate() > KICK_CUTS }
     fn on_keyframe(&mut self, ts: i64) {
         if let Some(last) = self.last_key.replace(ts) { self.key_gaps.rotate_left(1); self.key_gaps[3] = ts - last; }
     }
@@ -83,6 +99,10 @@ pub struct Snapshot {
     pub vod_track: bool,
     /// Milliseconds between keyframes from OBS when that is too long for the platforms, otherwise 0.
     pub keyframe_gap: i64,
+    /// What OBS sends, in kb/s.
+    pub bitrate: i64,
+    /// The highest bitrate a platform in use accepts, when OBS sends more than that, otherwise 0.
+    pub bitrate_limit: i64,
     pub target: i32,
     pub current: i32,
     pub remaining: i32,
@@ -101,6 +121,7 @@ impl Snapshot {
             .with("hasKey", x.has_key).with("enabled", x.enabled).with("delayed", x.delayed).with("state", x.state).with("current", x.current).with("error", &x.error[..]).into()).collect::<Vec<Value>>();
         Obj::new().with("app", "VantixDelay").with("version", crate::VERSION)
             .with("state", self.state).with("mode", &c.mode[..]).with("error", &self.error[..]).with("streaming", self.streaming).with("vodTrack", self.vod_track).with("keyframeGap", self.keyframe_gap)
+            .with("bitrate", self.bitrate).with("bitrateLimit", self.bitrate_limit)
             .with("target", self.target).with("current", self.current).with("remaining", self.remaining).with("lastDelay", c.last_delay).with("streamLag", c.stream_lag)
             .with("bufferSeconds", c.buffer_seconds).with("buffered", self.buffered)
             .with("uptime", self.uptime).with("bytesIn", self.bytes_in).with("bytesOut", self.bytes_out).with("destinations", dests)
@@ -209,7 +230,7 @@ impl Engine {
             g.ids += 1;
             let id = g.ids;
             g.cur = Some(Session {
-                id, key: key.into(), started_at: now(), ended_at: 0, ended: false, enhanced: false, saw_video: false, last_key: None, key_gaps: [0; 4], buf: MediaBuffer::new(RAM_MB),
+                id, key: key.into(), started_at: now(), ended_at: 0, ended: false, enhanced: false, saw_video: false, last_key: None, key_gaps: [0; 4], rate: (now(), 0), rates: [0; 2], buf: MediaBuffer::new(RAM_MB),
                 meta: None, video: None, audio: None, vod_audio: None, outputs: Vec::new(),
             });
             g.preview.clear(); // viewers must never see the sample
@@ -276,6 +297,7 @@ impl Engine {
         let Some(s) = g.cur.as_mut().filter(|s| s.id == id) else { return Ok(()) };
         let now = now();
         g.bytes_in += d.len() as i64;
+        s.count(d.len(), now);
         s.enhanced |= enhanced;
         s.saw_video |= m.kind == 9;
         if m.kind == 9 && key { s.on_keyframe(m.ts); }
@@ -423,6 +445,8 @@ impl Engine {
         Snapshot {
             state, error: g.listen_error.clone(), preview: g.preview.clone(), streaming: s.is_some_and(|s| !s.ended), vod_track: s.is_some_and(|s| s.vod_audio.is_some()),
             keyframe_gap: s.filter(|s| !s.ended).map_or(0, Session::long_gap),
+            bitrate: s.filter(|s| !s.ended).map_or(0, Session::bitrate),
+            bitrate_limit: if s.is_some_and(|s| !s.ended && s.too_much_for_kick()) && g.cfg.destinations.iter().any(|d| d.enabled && d.platform == "kick") { KICK_LIMIT } else { 0 },
             target: g.target, current: if any { total(applied) } else if s.is_none() { g.target } else { 0 }, remaining: ((remaining + 999) / 1000) as i32,
             buffered: s.filter(|s| s.buf.next() > s.buf.first).map_or(0, |s| ((now - s.buf.at(s.buf.first).at) / 1000) as i32),
             uptime: s.map_or(0, |s| (if s.ended { s.ended_at } else { now } - s.started_at) / 1000),

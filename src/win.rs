@@ -112,6 +112,17 @@ pub fn running(exe: &str) -> bool {
     }
 }
 
+/// Keeps the PC from going to sleep for as long as the calling thread runs.
+pub fn stay_awake() {
+    use windows_sys::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
+    unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED); }
+}
+
+/// The language of the window on a PC where VantixDelay is new.
+pub fn language() -> &'static str {
+    match unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() } & 0x3FF { 0x15 => "pl", 0x0C => "fr", _ => "en" }
+}
+
 /// Opens a program or a web page the way a double click does.
 pub fn open(target: &str) -> bool { open_with(target, "", 1) }
 
@@ -263,6 +274,29 @@ pub fn downloads() -> Option<PathBuf> {
         let s = (r >= 0).then(|| std::ffi::OsString::from_wide(std::slice::from_raw_parts(p, (0..).take_while(|i| *p.add(*i) != 0).count())).into());
         windows_sys::Win32::System::Com::CoTaskMemFree(p as _);
         s
+    }
+}
+
+// ---- start with Windows: one value in the user's own Run key ----
+
+const RUN: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+fn run_name() -> Vec<u16> { wide(if crate::paths::env("HOME").is_some() { "VantixDelay test" } else { "VantixDelay" }) }
+fn run_command() -> String { format!("\"{}\" --tray", crate::paths::window_exe().display()) }
+
+/// True when Windows starts this copy of the app.
+pub fn autostart() -> bool {
+    use windows_sys::Win32::System::Registry::*;
+    let (mut b, mut n) = ([0u16; 1024], 2048u32);
+    let ok = unsafe { RegGetValueW(HKEY_CURRENT_USER, wide(RUN).as_ptr(), run_name().as_ptr(), RRF_RT_REG_SZ, ptr::null_mut(), b.as_mut_ptr() as _, &mut n) } == 0;
+    ok && String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(0)]).eq_ignore_ascii_case(&run_command())
+}
+
+pub fn set_autostart(on: bool) -> bool {
+    use windows_sys::Win32::System::Registry::*;
+    let c = wide(&run_command());
+    unsafe {
+        if on { RegSetKeyValueW(HKEY_CURRENT_USER, wide(RUN).as_ptr(), run_name().as_ptr(), REG_SZ, c.as_ptr() as _, c.len() as u32 * 2) == 0 }
+        else { RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(RUN).as_ptr(), run_name().as_ptr()) == 0 }
     }
 }
 

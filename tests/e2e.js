@@ -117,6 +117,17 @@ test(4, 'keyframes that are too far apart are reported', async () => {
   near((await status()).keyframeGap, 2600, 5, 'gap'); assert.match((await cli(['status'])).out, /keyframe every 2\.6s/); x.stop(); await sleep(500); assert.equal((await status()).keyframeGap, 0, 'after the stream');
   const z = await obs({ gop: 60 }); await sleep(6500); assert.equal((await status()).keyframeGap, 0, '2 s is fine'); z.stop(); await sleep(500);
 });
+test(4, 'a bitrate above the limit of Kick is explained', async () => {
+  await cli(['dest', 'add', 'kick', '--url', 'rtmp://127.0.0.1:' + PB + '/app', '--key-stdin'], 'kick-key\n');
+  const x = await obs({ kbps: 9500, key: 'obs-key' }); await sleep(9500); let s = await status(); assert.equal(s.bitrateLimit, 8000); assert(s.bitrate > 9000 && s.bitrate < 12000, 'bitrate ' + s.bitrate);
+  for (const k of B.socks) k.destroy(); await sleep(500); s = await status(); const e = id => s.destinations.find(d => d.id === id).error;
+  assert.match(e('kick'), /^The limit is 8000 kb\/s, OBS sends \d+\. Lower it in OBS\.$/); assert.match(e('youtube'), /dropped the stream/); assert.equal(e('twitch'), '');
+  x.stop(); await sleep(500); const z = await obs({ kbps: 5000, key: 'obs-key' }); await sleep(4600); s = await status(); assert.equal(s.bitrateLimit, 0); assert(s.bitrate > 4500, 'bitrate ' + s.bitrate); z.stop(); await sleep(500); await cli(['dest', 'remove', 'kick']);
+});
+test(1, 'damaged settings are replaced by the copy from the last start', async () => {
+  const f = path.join(home, 'config.json'), good = fs.readFileSync(f); assert(fs.existsSync(f + '.bak')); fs.writeFileSync(f, Buffer.alloc(300)); const r = await cli(['dest', 'list']); fs.writeFileSync(f, good); assert.equal(r.code, 0, r.err); assert.match(r.out, /youtube/);
+  assert.equal((await cli(['config', 'rtmpPort', String(HTTP)])).code, 1, 'one port for both');
+});
 test(4, 'control API refuses other sites', async () => {
   assert.equal(await post('/api/toggle', '', { Origin: 'https://evil.example' }), 403); assert.equal(await post('/api/toggle', '', { Host: 'evil.example:' + HTTP }), 403); assert.equal(await post('/api/delay', '{"seconds":9999}'), 400); assert.equal(await post('/api/delay', '{bad'), 400); assert.equal((await status()).target, 0);
 });

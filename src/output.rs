@@ -9,7 +9,7 @@
 //! exactly (sound packets, a late keyframe) is shifted by a few milliseconds and eased back.
 use crate::buffer::{Cache, Entry, MediaBuffer};
 use crate::config::{Destination, RtmpUrl};
-use crate::engine::{Engine, Session};
+use crate::engine::{Engine, Session, KICK_LIMIT};
 use crate::json::{Obj, Value};
 use crate::rtmp::{amf, bad, frame, Buf, Conn, Link, Writer, OUT_CHUNK};
 use crate::{lock, now, spawn, Event};
@@ -87,12 +87,12 @@ impl Output {
     }
 
     pub fn start(&self, engine: Arc<Engine>, sid: u64) {
-        let r = Runner { engine, sid, uid: self.uid, url: self.url.clone(), key: self.key.clone(), custom: self.platform == "custom", vod: self.vod, sig: self.sig.clone(), stream: 1.0 };
+        let r = Runner { engine, sid, uid: self.uid, url: self.url.clone(), key: self.key.clone(), custom: self.platform == "custom", kick: self.platform == "kick", vod: self.vod, sig: self.sig.clone(), stream: 1.0 };
         spawn(&format!("out-{}", self.id), move || r.run());
     }
 }
 
-struct Runner { engine: Arc<Engine>, sid: u64, uid: u64, url: String, key: String, custom: bool, vod: bool, sig: Arc<Signals>, stream: f64 }
+struct Runner { engine: Arc<Engine>, sid: u64, uid: u64, url: String, key: String, custom: bool, kick: bool, vod: bool, sig: Arc<Signals>, stream: f64 }
 
 enum Pass { Send, Wait(i64), Done }
 
@@ -134,6 +134,7 @@ impl Runner {
 
     fn run(mut self) {
         let _done = Done(self.engine.clone(), self.sid, self.uid);
+        crate::win::stay_awake(); // OBS stops doing this when it stops, but a delayed ending still has to play out
         let mut backoff = 1000;
         while !self.stopping() {
             if !self.wait_for_first_keyframe() { break; }
@@ -145,10 +146,20 @@ impl Runner {
             if connected > 0 && now() - connected > 30000 { backoff = 1000; }
             self.with(|s, i| s.outputs[i].started = false);
             let reason = lock(&self.sig.reason).take();
-            self.set_state("error", &reason.unwrap_or_else(|| describe(&e)));
+            self.set_state("error", &reason.unwrap_or_else(|| self.explain(&e, if connected > 0 { now() - connected } else { 0 })));
             self.sig.stopped.wait(backoff);
             backoff = (backoff * 2).min(15000);
         }
+    }
+
+    /// Why the connection ended, after `lived` milliseconds on air.
+    fn explain(&self, e: &io::Error, lived: i64) -> String {
+        if lived == 0 || !closed(e) { return describe(e); }
+        if self.kick {
+            if let Some(Some(n)) = self.with(|s, _| s.too_much_for_kick().then(|| s.bitrate())) { return format!("The limit is {KICK_LIMIT} kb/s, OBS sends {n}. Lower it in OBS."); }
+        }
+        if lived < 3000 { return describe(e); }
+        if lived < 60000 { "The server dropped the stream. Check bitrate and stream key." } else { "The connection was lost. Reconnecting..." }.into()
     }
 
     fn attempt(&mut self, connected: &mut i64) -> io::Result<()> {
@@ -403,12 +414,14 @@ fn ease(ms: i64, since: i64) -> i64 {
     if ms > 0 { (ms - back).max(0) } else { (ms + back).min(0) }
 }
 
+fn closed(e: &io::Error) -> bool { matches!(e.kind(), ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::BrokenPipe | ErrorKind::NotConnected) }
+
 fn describe(e: &io::Error) -> String {
+    if closed(e) { return "The server closed the connection. Check the stream key.".into(); }
     match e.kind() {
         ErrorKind::InvalidData => e.to_string(),
         ErrorKind::ConnectionRefused => "Connection refused by the server.".into(),
         ErrorKind::TimedOut | ErrorKind::WouldBlock => "The server did not respond.".into(),
-        ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted | ErrorKind::BrokenPipe | ErrorKind::NotConnected => "The server closed the connection. Check the stream key.".into(),
         _ => e.to_string(),
     }
 }

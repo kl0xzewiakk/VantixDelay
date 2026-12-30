@@ -12,6 +12,7 @@ pub mod obsvod;
 pub mod output;
 pub mod pages;
 pub mod paths;
+pub mod polish;
 pub mod rtmp;
 pub mod ui;
 pub mod update;

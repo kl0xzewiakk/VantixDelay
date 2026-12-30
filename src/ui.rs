@@ -45,7 +45,7 @@ pub enum Do { Click(Act), Text(Act), Drag(Dragging), Nothing }
 struct Hit { r: Rect, id: String, act: Do }
 
 /// Things that make Windows call back into the window. They run once the app is no longer borrowed.
-pub enum Later { Remove(String, String), Reveal, Hide, Menu, Relaunch, Quit }
+pub enum Later { Remove(String, String), Reveal, Hide, Menu, Relaunch, Ask, Quit }
 
 struct Glide { from: f32, to: f32, at: i64 }
 struct Roll { old: Option<String>, text: String, at: i64, up: bool }
@@ -135,6 +135,7 @@ pub fn main(args: Vec<String>) -> i32 {
         if !first && updated { first = matches!(WaitForSingleObject(m, 20000), WAIT_OBJECT_0 | WAIT_ABANDONED); }
         let cfg = match Config::load() { Ok(c) => c, Err(e) => { message(null_mut(), &e, MB_ICONERROR); return 1; } };
         if !first { let _ = cli::send(cfg.http_port, "POST", "/api/show", ""); return 0; }
+        Config::keep_copy();
         paths::adopt();
         startup();
         run(cfg, tray, updated)
@@ -243,6 +244,10 @@ impl Later {
                 with(|a| { a.tray(false); a.refresh(); });
             }
             Later::Hide => { ShowWindow(h, SW_HIDE); with(|a| { a.tray(true); a.canvas = None; a.update_timer(); }); }
+            Later::Ask => {
+                let Some(text) = with(|a| a.t("You are streaming. Closing VantixDelay ends the stream. Close it anyway?", "Un direct est en cours. Fermer VantixDelay y met fin. Fermer quand même ?")) else { return };
+                if message(h, text, MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2) == IDOK { DestroyWindow(h); }
+            }
             Later::Quit => { DestroyWindow(h); }
             Later::Relaunch => {
                 let args = if IsWindowVisible(h) != 0 { "--updated" } else { "--updated --tray" };
@@ -261,15 +266,24 @@ impl Later {
                 SetForegroundWindow(h); // or the menu would stay open after a click elsewhere
                 let pick = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, h, null());
                 DestroyMenu(menu);
-                match pick { 1 => post(h as isize, REVEAL, 0, 0), 2 => { with(|a| a.engine.clone()).inspect(|e| e.toggle()); } 3 => post(h as isize, QUIT, 0, 0), _ => {} }
+                match pick { 1 => post(h as isize, REVEAL, 0, 0), 2 => { with(|a| a.engine.clone()).inspect(|e| e.toggle()); } 3 => { with(|a| { let l = a.leave(); a.later(l) }); } _ => {} }
             }
         }
     }
 }
 
 impl App {
-    pub fn t<'a>(&self, en: &'a str, fr: &'a str) -> &'a str { if self.snap.cfg.lang == "fr" { fr } else { en } }
+    pub fn t<'a>(&self, en: &'a str, fr: &'a str) -> &'a str { match &self.snap.cfg.lang[..] { "fr" => fr, "pl" => crate::polish::text(en).unwrap_or(en), _ => en } }
+    /// The same for a text with values: each `{}` stands for the next one.
+    pub fn tf(&self, en: &str, fr: &str, values: &[&dyn std::fmt::Display]) -> String {
+        let v: Vec<String> = values.iter().map(|x| x.to_string()).collect();
+        crate::polish::fill(self.t(en, fr), &v.iter().map(|x| &x[..]).collect::<Vec<_>>())
+    }
+    /// An error message from the engine.
+    pub fn problem_text(&self, s: &str) -> String { if self.snap.cfg.lang == "pl" { crate::polish::error(s) } else { None }.unwrap_or_else(|| s.into()) }
     pub fn later(&self, l: Later) { LATER.with(|q| q.borrow_mut().push(l)); }
+    /// The user wants to quit. That would end a stream, so ask first.
+    fn leave(&self) -> Later { if self.engine.snap().state == "offline" { Later::Quit } else { Later::Ask } }
     pub fn invalidate(&self) { unsafe { InvalidateRect(self.hwnd, null(), 0); } }
     fn showing(&self) -> bool { unsafe { IsWindowVisible(self.hwnd) != 0 && IsIconic(self.hwnd) == 0 } }
 
@@ -342,7 +356,8 @@ impl App {
             WM_CLOSE => {
                 let user = std::mem::take(&mut self.by_user);
                 self.end_edit(false);
-                self.later(if user && self.snap.cfg.close_to_tray && !self.quitting { Later::Hide } else { Later::Quit });
+                let l = if !user || self.quitting { Later::Quit } else if self.snap.cfg.close_to_tray { Later::Hide } else { self.leave() };
+                self.later(l);
             }
             REFRESH => { self.queued.store(false, SeqCst); self.refresh(); }
             REPAINT => self.invalidate(),
@@ -405,10 +420,10 @@ impl App {
     }
 
     fn tick(&mut self) {
-        let gap = self.snap.keyframe_gap;
+        let before = (self.snap.keyframe_gap, self.snap.bitrate_limit);
         self.snap = self.engine.snap();
         if !self.toast.is_empty() && now() > self.toast_until { self.toast.clear(); self.invalidate(); }
-        else if self.snap.state == "buffering" || self.page == "settings" || gap != self.snap.keyframe_gap { self.invalidate(); }
+        else if self.snap.state == "buffering" || self.page == "settings" || before != (self.snap.keyframe_gap, self.snap.bitrate_limit) { self.invalidate(); }
         else {
             let (x, k) = (((self.size().0 - 390.0) * self.scale) as i32, self.scale);
             unsafe { InvalidateRect(self.hwnd, &RECT { left: x, top: 0, right: x + (390.0 * k) as i32 + 2, bottom: (TOP * k) as i32 }, 0); }
@@ -425,7 +440,7 @@ impl App {
         for (k, v) in kv { d.set(k, v.clone()); }
         let r = self.engine.apply(&d);
         self.snap = self.engine.snap();
-        if let Err(e) = &r { self.say(e); }
+        if let Err(e) = &r { let e = self.problem_text(e); self.say(&e); }
         r.is_ok()
     }
     pub fn set(&mut self, k: &str, v: impl Into<Value>) { self.change(&[("op", "set".into()), (k, v.into())]); }

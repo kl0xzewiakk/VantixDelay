@@ -151,6 +151,7 @@ impl Cli {
         if self.json { return say(&Value::from(d).write()); }
         say(&summary(&d));
         if !d.str("error", "").is_empty() { say(&format!("Problem:   {}", d.str("error", ""))); }
+        if d.int("bitrateLimit", 0) > 0 { say(&format!("Warning:   OBS sends {} kb/s, Kick allows {} and cuts the stream. Lower the bitrate in OBS.", d.int("bitrate", 0), d.int("bitrateLimit", 0))); }
         if d.int("keyframeGap", 0) > 0 { say(&format!("Warning:   OBS sends a keyframe every {:.1}s, platforms want 2s. See Setup, step 4.", d.int("keyframeGap", 0) as f64 / 1000.0)); }
         let mode = d.str("mode", "");
         say(&format!("Mode:      {mode}{}", if mode == "instant" { format!(" ({}s buffer)", d.int("bufferSeconds", 0)) } else { String::new() }));
@@ -254,6 +255,7 @@ fn headless() -> R<()> {
     static QUIT: OnceLock<Event> = OnceLock::new();
     fn quit() { QUIT.get_or_init(|| Event::new(false)).set(); }
     let c = Config::load()?;
+    Config::keep_copy();
     let (rtmp, port) = (c.rtmp_port, c.http_port);
     let e = Engine::new(c);
     http::start(e.clone(), Box::new(|| {}), Box::new(quit))?;

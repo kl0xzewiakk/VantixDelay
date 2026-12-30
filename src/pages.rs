@@ -95,10 +95,10 @@ impl App {
         self.nav(p, "settings", GEAR, self.t("Settings", "Paramètres"), h - 83.0);
         p.line(0.0, h - 52.0, SIDE, h - 52.0, LINE);
         p.round_box(r(10.0, h - 41.0, 182.0, 32.0), 7.0, FIELD, FIELD_LINE);
-        for (l, up, x) in [("en", "EN", 12.0), ("fr", "FR", 101.0)] {
-            let (b, on, id) = (r(x, h - 39.0, 89.0, 28.0), self.snap.cfg.lang == l, format!("lang{l}"));
+        for (l, up, x) in [("en", "EN", 12.0), ("fr", "FR", 71.0), ("pl", "PL", 130.0)] {
+            let (b, on, id) = (r(x, h - 39.0, 60.0, 28.0), self.snap.cfg.lang == l, format!("lang{l}"));
             if on { p.round_box(b, 6.0, rgb(38, 37, 40), NONE); }
-            p.centre(up, x + 44.5, h - 25.0, 12.0, Bold, if on || self.is_hot(&id) { TEXT } else { DIM });
+            p.centre(up, x + 30.0, h - 25.0, 12.0, Bold, if on || self.is_hot(&id) { TEXT } else { DIM });
             self.on(b, id, move |a| a.set("lang", l));
         }
     }
@@ -140,9 +140,9 @@ impl App {
     }
 
     fn problem(&self) -> String {
-        if !self.snap.error.is_empty() { return self.snap.error.clone(); }
-        if !self.http_error.is_empty() { return self.http_error.clone(); }
-        self.snap.destinations.iter().find(|d| d.enabled && !d.error.is_empty()).map_or(String::new(), |d| format!("{}: {}", d.name, d.error))
+        if !self.snap.error.is_empty() { return self.problem_text(&self.snap.error); }
+        if !self.http_error.is_empty() { return self.problem_text(&self.http_error); }
+        self.snap.destinations.iter().find(|d| d.enabled && !d.error.is_empty()).map_or(String::new(), |d| format!("{}: {}", d.name, self.problem_text(&d.error)))
     }
 
     fn dashboard(&mut self, p: &Painter, w: f32, h: f32) {
@@ -156,8 +156,8 @@ impl App {
         let mo = self.glide("mode", if inst { 0.0 } else { 1.0 });
         p.round_box(r(cx - 122.0 + 123.0 * mo, y + 152.0, 118.0 + 3.0 * mo, 33.0), 16.5, rgb(30, 29, 35), rgb(48, 46, 56));
         let idle = |a: &App, id| if a.is_hot(id) { SOFT } else { MUTE };
-        p.centre("Instant Mode", cx - 63.0, y + 168.5, 13.5, Semi, mix(TEXT, idle(self, "m1"), mo));
-        p.centre("Overlay mode", cx + 61.5, y + 168.5, 13.5, Semi, mix(idle(self, "m2"), TEXT, mo));
+        p.centre(self.t("Instant Mode", "Instant Mode"), cx - 63.0, y + 168.5, 13.5, Semi, mix(TEXT, idle(self, "m1"), mo));
+        p.centre(self.t("Overlay mode", "Overlay mode"), cx + 61.5, y + 168.5, 13.5, Semi, mix(idle(self, "m2"), TEXT, mo));
         self.on(r(cx - 127.0, y + 148.0, 126.0, 41.0), "m1", |a| a.set("mode", "instant"));
         self.on(r(cx, y + 148.0, 126.0, 41.0), "m2", |a| a.set("mode", "overlay"));
 
@@ -171,7 +171,7 @@ impl App {
         p.text("s", ux, unit.1, 33.0, Semi, MUTE);
 
         // presets
-        for (i, (sec, n)) in [(0, "LIVE"), (15, self.t("QUICK", "RAPIDE")), (30, self.t("MEDIUM", "MOYEN")), (60, "LONG")].into_iter().enumerate() {
+        for (i, (sec, n)) in [(0, "LIVE"), (15, self.t("QUICK", "RAPIDE")), (30, self.t("MEDIUM", "MOYEN")), (60, self.t("LONG", "LONG"))].into_iter().enumerate() {
             let (b, id) = (r(cx - 247.0 + i as f32 * 126.0, y + 399.0, 118.0, 68.0), format!("p{sec}"));
             let on = self.glide(&format!("preset{i}"), if target == sec { 1.0 } else { 0.0 });
             p.round_box(b, 11.0, mix(rgb(6, 5, 10), SELECT, on), mix(if self.is_hot(&id) { PURPLE } else { FIELD_LINE }, CHOSEN, on));
@@ -217,9 +217,13 @@ impl App {
 
         let (problem, lag) = (self.problem(), self.snap.cfg.stream_lag);
         if !problem.is_empty() { p.draw(&problem, cx, y + 594.0, 12.5, Semi, RED, 0, false, w - SIDE - 60.0); }
+        else if self.snap.bitrate_limit > 0 {
+            let s = self.tf("OBS sends {} kb/s, Kick allows {} and cuts the stream. Lower the bitrate in OBS.", "OBS envoie {} kb/s, Kick en accepte {} et coupe le direct. Baissez le débit dans OBS.", &[&self.snap.bitrate, &self.snap.bitrate_limit]);
+            p.draw(&s, cx, y + 594.0, 12.5, Semi, AMBER, 0, false, w - SIDE - 60.0);
+        }
         else if self.snap.keyframe_gap > 0 {
-            let g = self.snap.keyframe_gap as f64 / 1000.0;
-            let s = self.t(&format!("OBS sends a keyframe every {g:.1}s, platforms want 2s. Click to see how to fix it."), &format!("OBS envoie une image clé toutes les {g:.1} s au lieu de 2 s. Cliquez pour corriger.")).to_string();
+            let g = format!("{:.1}", self.snap.keyframe_gap as f64 / 1000.0);
+            let s = self.tf("OBS sends a keyframe every {}s, platforms want 2s. Click to see how to fix it.", "OBS envoie une image clé toutes les {} s au lieu de 2 s. Cliquez pour corriger.", &[&g]);
             p.draw(&s, cx, y + 594.0, 12.5, Semi, if self.is_hot("keygap") { TEXT } else { AMBER }, 0, false, w - SIDE - 60.0);
             let tw = p.measure(&s, 12.5, Semi).min(w - SIDE - 60.0);
             self.on(r(cx - tw / 2.0, y + 582.0, tw, 24.0), "keygap", |a| { a.page = "setup"; a.scroll = 0.0; });
@@ -227,7 +231,7 @@ impl App {
         else if self.snap.state == "offline" { p.centre(self.t("Waiting for OBS. See Setup if this is your first time.", "En attente d'OBS. Voir Installation pour la première utilisation."), cx, y + 594.0, 12.5, Regular, MUTE); }
         else if target > 0 && lag > 0 {
             let n = target - lag;
-            p.centre(self.t(&format!("VantixDelay adds {n}s to your normal {lag}s of stream lag."), &format!("VantixDelay ajoute {n} s à votre latence habituelle de {lag} s.")), cx, y + 594.0, 12.5, Regular, MUTE);
+            p.centre(&self.tf("VantixDelay adds {}s to your normal {}s of stream lag.", "VantixDelay ajoute {} s à votre latence habituelle de {} s.", &[&n, &lag]), cx, y + 594.0, 12.5, Regular, MUTE);
         }
         self.cards(p, cx, h, up);
     }
@@ -381,7 +385,7 @@ impl App {
             self.pill(p, d, x + 66.0 + p.measure(&d.name, 15.0, Semi).min(150.0), y + 32.0);
             let rx = x + bw - 22.0;
             p.icon(TRASH, rx, y + 32.0, 17.0, if self.is_hot(&key("del")) { RED } else { MUTE }, false);
-            let ask = self.t(&format!("Remove {} and its saved stream key?", d.name), &format!("Supprimer {} et sa clé de stream ?", d.name)).to_string();
+            let ask = self.tf("Remove {} and its saved stream key?", "Supprimer {} et sa clé de stream ?", &[&d.name]);
             let id = d.id.clone();
             self.on(r(rx - 14.0, y + 18.0, 28.0, 28.0), key("del"), move |a| a.later(Later::Remove(id.clone(), ask.clone())));
             self.switch(p, &key("en"), d.enabled, rx - 68.0, y + 32.0, edit("enabled", !d.enabled));
@@ -398,7 +402,8 @@ impl App {
             self.field(p, &key("key"), if d.has_key { DOTS } else { self.t("Uses the stream key from OBS", "Utilise la clé de stream d'OBS") }, !d.has_key, String::new(), true,
                 r(x + 30.0 + fw, y + 60.0, fw, 36.0), Rc::new(move |a, s| if !s.trim().is_empty() { f(a, s) }));
             let bad = !d.error.is_empty();
-            p.cut(if bad { &d.error } else { self.t("Server URL", "URL du serveur") }, x + 18.0, y + 111.0, 11.5, Regular, if bad { RED } else { DIM }, fw);
+            let e = self.problem_text(&d.error);
+            p.cut(if bad { &e } else { self.t("Server URL", "URL du serveur") }, x + 18.0, y + 111.0, 11.5, Regular, if bad { RED } else { DIM }, fw);
             p.text(self.t("Stream key", "Clé de stream"), x + 30.0 + fw, y + 111.0, 11.5, Regular, DIM);
             if d.has_key {
                 let cl = self.t("Use OBS key instead", "Utiliser la clé d'OBS");
@@ -426,7 +431,7 @@ impl App {
         let mut y = top;
         let c = self.snap.cfg.clone();
 
-        card(p, "STYLE", x, y, lw, 192.0);
+        card(p, self.t("STYLE", "STYLE"), x, y, lw, 192.0);
         let names = [("Clean", "Épuré"), ("Light", "Clair"), ("Outline", "Contour"), ("Side bar", "Barre"), ("Dark Glass", "Verre sombre"), ("Light Glass", "Verre clair")];
         let tw = (iw - 16.0) / 3.0;
         for (i, v) in THEMES.iter().copied().enumerate() {
@@ -438,7 +443,7 @@ impl App {
         }
         y += 202.0;
 
-        card(p, "POSITION", x, y, lw, 122.0);
+        card(p, self.t("POSITION", "POSITION"), x, y, lw, 122.0);
         let places = [("Top left", "Haut gauche"), ("Top center", "Haut centre"), ("Top right", "Haut droite"), ("Bottom left", "Bas gauche"), ("Bottom center", "Bas centre"), ("Bottom right", "Bas droite")];
         for (i, v) in POSITIONS.iter().copied().enumerate() {
             let (b, on) = (r(x + 14.0 + (i % 3) as f32 * (tw + 8.0), y + 32.0 + (i / 3) as f32 * 42.0, tw, 34.0), c.position == v);
@@ -469,7 +474,7 @@ impl App {
         let left = y + 76.0;
 
         y = top;
-        card(p, "OPTIONS", rx, y, rw, 32.0 + 8.0 * 29.0 + 8.0);
+        card(p, self.t("OPTIONS", "OPTIONS"), rx, y, rw, 32.0 + 8.0 * 29.0 + 8.0);
         y += 32.0;
         for (key, en, fr, on, usable, indent, inverted) in [
             ("overlayBadge", "Always visible", "Toujours visible", c.badge, true, 0.0, false),
@@ -529,8 +534,8 @@ impl App {
         let (down, side) = c.position.split_once('-').unwrap_or(("top", "right"));
         let (ax, ay) = (match side { "left" => 0.0, "right" => 1.0, _ => 0.5 }, if down == "top" { 0.0 } else { 1.0 });
         let n = c.last_delay;
-        let text = if adding { self.t(&format!("-{n}S DELAY in 12s"), &format!("DÉLAI -{n}S dans 12s")).to_string() }
-            else if live { self.t("LIVE", "EN DIRECT").into() } else { self.t(&format!("-{n}S DELAY"), &format!("DÉLAI -{n}S")).into() };
+        let text = if adding { self.tf("-{}S DELAY in 12s", "DÉLAI -{}S dans 12s", &[&n]) }
+            else if live { self.t("LIVE", "EN DIRECT").into() } else { self.tf("-{}S DELAY", "DÉLAI -{}S", &[&n]) };
         pill(p, c, &c.theme, &text, live, c.radius as f32, At { x: s.x + 14.0 + (s.w - 28.0) * ax, y: s.y + 14.0 + (s.h - 28.0) * ay, ax, ay, k: [0.26, 0.32, 0.42, 0.56][size] * s.w / 332.0 });
     }
 
@@ -581,7 +586,7 @@ impl App {
         y = self.copyable(p, "lkey", self.t("Stream key", "Clé de stream"), LOCAL_KEY.into(), y, w, None) + 12.0;
         let l = &self.snap.destinations;
         if let Some((id, name, twitch, has_key)) = l.iter().find(|d| d.platform == "twitch" && d.enabled).or_else(|| l.iter().find(|d| d.enabled)).map(|d| (d.id.clone(), d.name.clone(), d.platform == "twitch", d.has_key)) {
-            section(p, self.t(&format!("2. Paste your {name} stream key"), &format!("2. Collez votre clé de stream {name}")), y);
+            section(p, &self.tf("2. Paste your {} stream key", "2. Collez votre clé de stream {}", &[&name]), y);
             y = para(if has_key { self.t("Saved and encrypted on this PC. Click the box to replace it.", "Enregistrée et chiffrée sur ce PC. Cliquez pour la remplacer.") }
                 else { self.t("VantixDelay needs your real key to send the stream on. It is encrypted and stays on this PC.", "VantixDelay a besoin de votre vraie clé pour transmettre le flux. Elle est chiffrée et reste sur ce PC.") }, y + 16.0) + 10.0;
             let get = self.t("Get my Twitch key", "Obtenir ma clé Twitch");
@@ -603,8 +608,8 @@ impl App {
         y = para(self.t("In OBS open Settings > Output, set Output Mode to Advanced, and on the Streaming tab set Keyframe Interval to 2 s. Advanced has its own settings, so choose your encoder and bitrate there again.", "Dans OBS, ouvrez Paramètres > Sortie, mode Avancé, onglet Streaming, et réglez l'intervalle d'images clés à 2 s. Ce mode a ses propres réglages : choisissez-y à nouveau l'encodeur et le débit."), y + 16.0) + 6.0;
         y = para(self.t("Simple mode has no such setting, and with a custom server OBS then uses about 4 s at 60 fps. Twitch can show that as unstable, and a delay takes longer to switch.", "Le mode Simple n'a pas ce réglage : avec un serveur personnalisé, OBS utilise alors environ 4 s à 60 i/s. Twitch peut l'afficher comme instable et le délai met plus de temps à changer."), y) + 6.0;
         if self.snap.keyframe_gap > 0 {
-            let g = self.snap.keyframe_gap as f64 / 1000.0;
-            p.text(self.t(&format!("Now: a keyframe every {g:.1}s. Stop the stream to change it."), &format!("Actuellement : une image clé toutes les {g:.1} s. Arrêtez le direct pour changer.")), x, y + 14.0, 13.5, Semi, AMBER);
+            let g = format!("{:.1}", self.snap.keyframe_gap as f64 / 1000.0);
+            p.text(&self.tf("Now: a keyframe every {}s. Stop the stream to change it.", "Actuellement : une image clé toutes les {} s. Arrêtez le direct pour changer.", &[&g]), x, y + 14.0, 13.5, Semi, AMBER);
             y += 30.0;
         }
         y += 16.0;
@@ -623,6 +628,7 @@ impl App {
     fn unlock_vod(&mut self) {
         let m = match obsvod::enable() {
             Ok(()) => self.t("Unlocked. Start OBS and follow the steps.", "Débloqué. Lancez OBS et suivez les étapes.").to_string(),
+            Err(e) if self.snap.cfg.lang == "pl" => self.problem_text(&e),
             Err(e) => self.t(&e, if obsvod::found() { "Fermez OBS, puis réessayez." } else { "Paramètres d'OBS introuvables. Lancez OBS une fois." }).to_string(),
         };
         self.say(&m);
@@ -660,13 +666,13 @@ impl App {
         let sub = match s {
             "checking" => self.t("Checking...", "Vérification...").to_string(),
             "latest" => self.t("You have the newest version.", "Vous avez la dernière version.").into(),
-            "available" => self.t(&format!("Version {v} is available."), &format!("La version {v} est disponible.")).into(),
-            "waiting" => self.t(&format!("Version {v} installs when no stream is running and no delay is set."), &format!("La version {v} s'installera sans direct en cours ni délai réglé.")).into(),
-            "installing" => self.t(&format!("Installing version {v}..."), &format!("Installation de la version {v}...")).into(),
+            "available" => self.tf("Version {} is available.", "La version {} est disponible.", &[&v]),
+            "waiting" => self.tf("Version {} installs when no stream is running and no delay is set.", "La version {} s'installera sans direct en cours ni délai réglé.", &[&v]),
+            "installing" => self.tf("Installing version {}...", "Installation de la version {}...", &[&v]),
             "failed" => self.t("The update did not work. Check your internet connection and try again.", "La mise à jour a échoué. Vérifiez votre connexion et réessayez.").into(),
             _ => format!("{}{VERSION}", self.t("Installed version: ", "Version installée : ")),
         };
-        let label = if s == "available" { self.t(&format!("Update to {v}"), &format!("Installer la {v}")).to_string() } else { self.t("Check for updates", "Rechercher").into() };
+        let label = if s == "available" { self.tf("Update to {}", "Installer la {}", &[&v]) } else { self.t("Check for updates", "Rechercher").into() };
         let cw = p.measure(&label, 13.0, Semi) + 30.0;
         p.text(self.t("Updates", "Mises à jour"), x, y + 11.0, 14.0, Semi, TEXT);
         p.cut(&sub, x, y + 31.0, 12.5, Regular, match s { "failed" => RED, "latest" => GREEN, _ => MUTE }, bw - cw - 20.0);
@@ -682,6 +688,10 @@ impl App {
         y = self.number(p, "streamLag", self.t("Your normal stream lag, in seconds", "Votre latence habituelle, en secondes"), self.t("How far behind viewers are with no delay (0 to 60). The delay you pick then includes it.", "Le retard des spectateurs sans délai (0 à 60). Le délai choisi l'inclut alors."), c.stream_lag, y, w);
         y = self.number(p, "bufferSeconds", self.t("Instant buffer, in seconds", "Tampon instantané, en secondes"), self.t("The longest delay you can switch on without waiting (5 to 600).", "Le délai maximal disponible sans attente (5 à 600)."), c.buffer_seconds, y, w);
         y = self.hotkeys(p, y, w);
+        let auto = win::autostart();
+        y = self.option(p, "as", self.t("Start with Windows", "Démarrer avec Windows"), self.t("VantixDelay waits in the notification area, ready for OBS.", "VantixDelay attend dans la zone de notification, prêt pour OBS."), auto, y, w, move |a| {
+            if !win::set_autostart(!auto) { a.say(a.t("Windows did not accept the change.", "Windows a refusé la modification.")); }
+        });
         y = self.option(p, "ct", self.t("Keep running when the window is closed", "Continuer quand la fenêtre est fermée"), self.t("VantixDelay stays in the notification area.", "VantixDelay reste dans la zone de notification."), c.close_to_tray, y, w, |a| a.set("closeToTray", !a.snap.cfg.close_to_tray));
         y = self.option(p, "au", self.t("Update automatically", "Mises à jour automatiques"), self.t("New versions install by themselves, never while you are streaming.", "Les nouvelles versions s'installent seules, jamais pendant un direct."), c.auto_update, y, w, |a| {
             a.set("autoUpdate", !a.snap.cfg.auto_update);
