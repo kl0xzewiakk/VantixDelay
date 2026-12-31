@@ -18,15 +18,15 @@ use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
-use windows_sys::Win32::UI::Controls::{EM_SETSEL, WM_MOUSELEAVE};
+use windows_sys::Win32::UI::Controls::{SetWindowThemeAttribute, EM_SETSEL, WM_MOUSELEAVE, WTA_NONCLIENT, WTA_OPTIONS, WTNCA_NODRAWCAPTION, WTNCA_NODRAWICON};
 use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 /// Heights of the tabs at the top and the status bar at the bottom.
-pub const TOP: f32 = 56.0;
-pub const BAR: f32 = 34.0;
+pub const TOP: f32 = 50.0;
+pub const BAR: f32 = 38.0;
 const GLIDE: i64 = 480;
 
 const REFRESH: u32 = WM_APP + 1;
@@ -88,8 +88,8 @@ pub struct App {
     rolls: HashMap<String, Roll>,
     pub number_before: i32,
     pub go_before: &'static str,
-    /// Seconds the timeline shows, and between its marks.
-    pub span: (i32, i32),
+    /// Seconds the timeline shows.
+    pub span: i32,
     pub preview: &'static str,
     pub plugin: &'static str,
 }
@@ -158,9 +158,12 @@ unsafe fn run(cfg: Config, tray: bool, updated: bool) -> i32 {
     TASKBAR.set(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()));
     let h = CreateWindowExW(0, class.as_ptr(), class.as_ptr(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 1060, 804, null_mut(), null_mut(), inst, null());
     if h.is_null() { return 1; }
-    let (on, col) = (1i32, 0x120E0Ci32);
+    let (on, col) = (1i32, 0x110F0Ei32);
     DwmSetWindowAttribute(h, 20, &on as *const i32 as _, 4); // dark title bar
     DwmSetWindowAttribute(h, 35, &col as *const i32 as _, 4); // matching caption colour (Windows 11)
+    // The title bar stays empty: the logo is right below it. The taskbar still shows the name.
+    let plain = WTA_OPTIONS { dwFlags: WTNCA_NODRAWCAPTION | WTNCA_NODRAWICON, dwMask: WTNCA_NODRAWCAPTION | WTNCA_NODRAWICON };
+    SetWindowThemeAttribute(h, WTA_NONCLIENT, &plain as *const WTA_OPTIONS as _, size_of::<WTA_OPTIONS>() as u32);
 
     let mut mi: MONITORINFO = zeroed();
     mi.cbSize = size_of::<MONITORINFO>() as u32;
@@ -196,7 +199,7 @@ unsafe fn run(cfg: Config, tray: bool, updated: bool) -> i32 {
         hwnd: h, snap: engine.snap(), engine, updater, http_error, hits: Vec::new(), drag: None, drag_id: String::new(), page: "dashboard", hot: String::new(),
         toast: String::new(), toast_until: 0, scale, scroll: 0.0, bottom: 0.0, to_end: false, editor: None, quitting: false, by_user: false, hotkeys_on: false, hotkey_failed: false,
         in_use, queued, canvas: None, moving_until: 0, frame_on: false, tick_on: false, tray_on: false, leaving: false,
-        glides: HashMap::new(), rolls: HashMap::new(), number_before: 0, go_before: "on", span: (60, 10), preview: "live", plugin: "",
+        glides: HashMap::new(), rolls: HashMap::new(), number_before: 0, go_before: "on", span: 60, preview: "live", plugin: "",
     };
     app.apply_hotkeys();
     app.updater.start();

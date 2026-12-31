@@ -2,20 +2,20 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>VantixDelay</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#12151a;color:#f2f4f7;font:14px "Segoe UI Variable Text","Segoe UI",sans-serif;padding:14px;text-align:center}
-#st{font-size:12px;font-weight:700;color:#9db0ff}
-#st.live{color:#56d694}#st.offline{color:#9aa3b0}
-#n{font:600 72px/1.05 Bahnschrift,"Segoe UI Variable Display","Segoe UI";margin:6px 0 2px;color:#9db0ff}.live~#n,.offline~#n{color:#f2f4f7}
-#n small{font-size:24px;color:#9aa3b0;margin-left:4px}
-#h{color:#9aa3b0;min-height:20px;font-size:13px;margin-bottom:10px}
+body{margin:0;background:#0e0f11;color:#f5f6f7;font:14px "Segoe UI Variable Text","Segoe UI",sans-serif;padding:14px;text-align:center}
+#st{font-size:12px;font-weight:700;color:#a3aeff}
+#st.live{color:#4fd18b}#st.offline{color:#93979f}
+#n{font:600 72px/1.05 "Segoe UI Variable Display","Segoe UI";margin:6px 0 2px;color:#a3aeff}.live~#n,.offline~#n{color:#f5f6f7}
+#n small{font-size:24px;color:#93979f;margin-left:4px}
+#h{color:#93979f;min-height:20px;font-size:13px;margin-bottom:10px}
 .g{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:8px}
-button,input{font:inherit;color:inherit;background:#1b1f26;border:1px solid #343b46;border-radius:7px;padding:10px 4px;min-width:0}
-button{cursor:pointer;font-weight:600;transition:background-color .35s,border-color .35s}button:hover{border-color:#9db0ff}
-button:focus-visible,input:focus-visible{outline:2px solid #9db0ff;outline-offset:1px}
-button.on{background:#2a3560;border-color:#9db0ff}.armed button.on{background:#4a3818;border-color:#ffb84d}
-.r{display:grid;grid-template-columns:1fr 1fr 1.7fr;gap:6px}input{text-align:center;background:#0e1115}
-#arm{border-color:#ffb84d;color:#ffb84d}.armed #arm{border-color:#343b46;color:#cdd2da}
-#go{background:#4a63f0;border-color:#4a63f0;color:#fff}.armed #go{background:#ffb84d;border-color:#ffb84d;color:#1c1202}
+button,input{font:inherit;color:inherit;background:#17181b;border:1px solid transparent;border-radius:12px;padding:10px 4px;min-width:0}
+button{cursor:pointer;font-weight:600;transition:background-color .35s,border-color .35s}button:hover{border-color:#4a4e57}
+button:focus-visible,input:focus-visible{outline:2px solid #a3aeff;outline-offset:1px}
+button.on{background:#383b42}
+.r{display:grid;grid-template-columns:1fr 1fr 1.7fr;gap:6px}input{text-align:center;background:#17181b}
+#arm{color:#ffb84d}.armed #arm{color:#cbced3}
+#go{background:#e8eaee;color:#0e0f11}.armed #go{background:#ffb84d}
 </style></head><body>
 <div id="st" class="offline">OFFLINE</div><div id="n">0<small>s</small></div><div id="h" role="status"></div>
 <div class="g"><button data-s="0">Live</button><button data-s="15">15s</button><button data-s="30">30s</button><button data-s="60">60s</button></div>

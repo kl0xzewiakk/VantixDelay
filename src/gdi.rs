@@ -13,28 +13,26 @@ pub const WHITE: Color = 0xFFFF_FFFF;
 
 pub mod theme {
     use super::Color;
-    pub const BARS: Color = 0xFF0C0E12;
-    pub const MAIN: Color = 0xFF12151A;
-    pub const CARD: Color = 0xFF1B1F26;
-    pub const RAISED: Color = 0xFF2A303A;
-    pub const LINE: Color = 0xFF252A33;
-    pub const FIELD: Color = 0xFF0E1115;
-    pub const FIELD_LINE: Color = 0xFF343B46;
-    pub const TEXT: Color = 0xFFF2F4F7;
-    pub const SOFT: Color = 0xFFCDD2DA;
-    pub const MUTE: Color = 0xFF9AA3B0;
-    pub const DIM: Color = 0xFF7C8695;
-    /// Delay: buttons and everything that is switched on.
-    pub const BLUE: Color = 0xFF4A63F0;
-    pub const BLUE_HOT: Color = 0xFF6078FA;
-    pub const ACCENT: Color = 0xFF9DB0FF;
-    pub const SELECT: Color = 0xFF2A3560;
+    /// One background for everything.
+    pub const MAIN: Color = 0xFF0E0F11;
+    pub const CARD: Color = 0xFF17181B;
+    pub const RAISED: Color = 0xFF212327;
+    /// Selected, or filled with stream.
+    pub const BUFFER: Color = 0xFF383B42;
+    pub const KNOB: Color = 0xFF4A4E57;
+    pub const FIELD: Color = 0xFF17181B;
+    pub const TEXT: Color = 0xFFF5F6F7;
+    pub const SOFT: Color = 0xFFCBCED3;
+    pub const MUTE: Color = 0xFF93979F;
+    pub const DIM: Color = 0xFF757982;
+    /// Delay, and everything that is switched on.
+    pub const BLUE: Color = 0xFF6C7BFF;
+    pub const ACCENT: Color = 0xFFA3AEFF;
     /// Live.
-    pub const GREEN: Color = 0xFF56D694;
-    pub const RED: Color = 0xFFFF8F85;
+    pub const GREEN: Color = 0xFF4FD18B;
+    pub const RED: Color = 0xFFFF8A80;
     /// Prepared, waiting for GO. Also warnings.
     pub const AMBER: Color = 0xFFFFB84D;
-    pub const AMBER_DIM: Color = 0xFF4A3818;
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -109,7 +107,7 @@ impl Kept {
         let k = (px.to_bits(), w, mono);
         if let Some(f) = self.fonts.get(&k) { return (f.0 as _, f.1 as _, f.2); }
         let names: &[&'static str] = if mono { &["JetBrains Mono", "Cascadia Mono", "Consolas"] }
-            else if w == W::Num { &["Bahnschrift SemiBold", "Bahnschrift", "Segoe UI Variable Display"] }
+            else if w == W::Num { &["Inter SemiBold", "Segoe UI Variable Display Semibold", "Segoe UI Variable Display Semib", "Segoe UI Semibold"] }
             else if w == W::Semi { &["Inter SemiBold", "Segoe UI Variable Text Semibold", "Segoe UI Semibold"] }
             else if px > 24.0 { &["Inter", "Segoe UI Variable Display"] } else { &["Inter", "Segoe UI Variable Text"] };
         let style = if w == W::Bold { FontStyleBold } else { FontStyleRegular };
@@ -325,7 +323,6 @@ impl Painter {
         let mut h = 0.0;
         unsafe {
             GdipGetFontHeightGivenDPI(f, 96.0, &mut h);
-            let cy = if w == W::Num { cy + px * 0.17 } else { cy }; // its digits sit high in the line
             let left = match align { -1 => x, 0 => x - width / 2.0, _ => x - width };
             let at = if max > 0.0 && width > max { r(left, cy - h / 2.0, max, h + 2.0) } else { r(left, cy - h / 2.0, 0.0, 0.0) };
             GdipDrawString(self.0, t.as_ptr(), t.len() as i32 - 1, f, &at.raw(), fmt, solid(c).0);
@@ -353,6 +350,19 @@ impl Painter {
         y + lh
     }
 
+    /// The same with every line centred on cx.
+    pub fn para_centre(&self, s: &str, cx: f32, mut y: f32, max: f32, px: f32, c: Color) -> f32 {
+        let mut line = String::new();
+        for word in s.split(' ').map(Some).chain([None]) {
+            let t = word.map(|w| if line.is_empty() { w.to_string() } else { format!("{line} {w}") });
+            match t {
+                Some(t) if line.is_empty() || self.measure(&t, px, W::Regular) <= max => line = t,
+                _ => { self.centre(&line, cx, y + px * 0.75, px, W::Regular, c); y += px * 1.5; line = word.unwrap_or("").into(); }
+            }
+        }
+        y
+    }
+
     pub fn icon(&self, d: &'static str, cx: f32, cy: f32, size: f32, c: Color, fill: bool) {
         if fill {
             let st = self.save();
@@ -373,7 +383,7 @@ impl Painter {
         self.restore(st);
     }
 
-    /// The large delay number, starting at x. Returns where it ends.
+    /// The large delay number, centred on x. Returns where it ends.
     pub fn big_number(&self, s: &str, x: f32, cy: f32, px: f32, c: Color) -> f32 {
         let (_, fam, style) = KEPT.with(|k| k.borrow_mut().font(px, W::Num, false));
         let (p, t) = (Path::new(), wide(s));
@@ -381,11 +391,11 @@ impl Painter {
             let (mut b, mut m) = (r(0.0, 0.0, 0.0, 0.0).raw(), null_mut());
             GdipAddPathString(p.0, t.as_ptr(), t.len() as i32 - 1, fam, style, px, &r(0.0, 0.0, 0.0, 0.0).raw(), KEPT.with(|k| k.borrow_mut().format()));
             GdipGetPathWorldBounds(p.0, &mut b, null(), null());
-            GdipCreateMatrix2(1.0, 0.0, 0.0, 1.0, x - b.X, cy - b.Y - b.Height / 2.0, &mut m);
+            GdipCreateMatrix2(1.0, 0.0, 0.0, 1.0, x - b.X - b.Width / 2.0, cy - b.Y - b.Height / 2.0, &mut m);
             GdipTransformPath(p.0, m);
             GdipDeleteMatrix(m);
             self.fill_path(&p, c);
-            x + b.Width
+            x + b.Width / 2.0
         }
     }
 }

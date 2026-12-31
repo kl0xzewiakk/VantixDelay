@@ -9,17 +9,8 @@ use std::rc::Rc;
 use W::*;
 
 const DOTS: &str = "••••••••••••";
-/// How tall the dashboard is, and where its timeline starts.
-const BOARD: f32 = 590.0;
-const LINE_AT: f32 = 316.0;
-
-fn human(b: i64) -> String {
-    if b < 1000 { return format!("{b} B"); }
-    let (mut v, mut i) = (b as f64 / 1000.0, 0);
-    while v >= 1000.0 && i < 3 { v /= 1000.0; i += 1; }
-    let u = ["KB", "MB", "GB", "TB"][i];
-    if v < 100.0 { format!("{v:.1} {u}") } else { format!("{v:.0} {u}") }
-}
+/// How tall the dashboard is, without the platforms at the bottom.
+const BOARD: f32 = 478.0;
 
 fn mark(p: &Painter, platform: &str, cx: f32, cy: f32, size: f32, c: Color) {
     let i = icons::platform(platform);
@@ -27,15 +18,14 @@ fn mark(p: &Painter, platform: &str, cx: f32, cy: f32, size: f32, c: Color) {
 }
 
 /// Where a page's content starts and how wide it is.
-fn column(w: f32) -> (f32, f32) { let bw = (w - 80.0).min(820.0); ((w - bw) / 2.0, bw) }
-fn board(w: f32) -> (f32, f32) { let bw = (w - 80.0).min(1120.0); ((w - bw) / 2.0, bw) }
+fn column(w: f32) -> (f32, f32) { let bw = (w - 80.0).min(760.0); ((w - bw) / 2.0, bw) }
 
 fn armed_label(n: i32) -> String { if n == 0 { "ARM LIVE".into() } else { format!("ARM {n}s") } }
 
 fn section(p: &Painter, t: &str, y: f32, w: f32) { p.text(t, column(w).0, y, 15.0, Semi, TEXT); }
 fn card(p: &Painter, title: &str, x: f32, y: f32, w: f32, h: f32) {
-    p.round_box(r(x, y, w, h), 8.0, CARD, NONE);
-    p.text(title, x + 14.0, y + 18.0, 12.5, Semi, SOFT);
+    p.round_box(r(x, y, w, h), 14.0, CARD, NONE);
+    p.text(title, x + 14.0, y + 18.0, 12.5, Semi, MUTE);
 }
 
 impl App {
@@ -53,6 +43,10 @@ impl App {
             "help" => self.help(p, w),
             _ => self.settings(p, w),
         }
+        if self.page != "dashboard" { // scrolled content fades out at the edges
+            if self.scroll > 0.0 { p.fill_down(r(0.0, TOP, w, 24.0), MAIN, alpha_of(MAIN, 0)); }
+            if self.bottom - self.scroll > h - BAR { p.fill_down(r(0.0, h - BAR - 36.0, w, 36.0), alpha_of(MAIN, 0), MAIN); }
+        }
         p.restore(st);
         // Scrolled content must not be clickable underneath the bars.
         self.hit(r(0.0, 0.0, w, TOP), "", Do::Nothing);
@@ -62,19 +56,17 @@ impl App {
         if !self.toast.is_empty() {
             let tw = (p.measure(&self.toast, 13.5, Semi) + 36.0).min(w - 60.0);
             let tx = (w - tw) / 2.0;
-            p.round_box(r(tx, h - BAR - 56.0, tw, 40.0), 8.0, TEXT, NONE);
+            p.round_box(r(tx, h - BAR - 56.0, tw, 40.0), 20.0, TEXT, NONE);
             p.cut(&self.toast, tx + 18.0, h - BAR - 36.0, 13.5, Semi, MAIN, tw - 36.0);
         }
     }
 
     fn tabs(&mut self, p: &Painter, w: f32) {
-        p.fill(r(0.0, 0.0, w, TOP), BARS);
-        p.line(0.0, TOP - 0.5, w, TOP - 0.5, LINE);
-        p.logo(20.0, 14.0, 28.0);
-        p.text("VantixDelay", 57.0, 28.0, 16.0, Bold, TEXT);
-        let mut x = 178.0;
+        p.fill(r(0.0, 0.0, w, TOP), MAIN);
+        p.logo(24.0, 11.0, 26.0);
+        let mut x = 66.0;
         for (id, label) in [("dashboard", self.t("Dashboard", "Tableau de bord")), ("multi", "Multi-stream"), ("overlay", "Overlay"), ("deck", "Stream Deck"), ("setup", self.t("Setup", "Installation"))] { x += self.tab(p, id, label, x); }
-        x = w - 12.0;
+        x = w - 14.0;
         for (id, label) in [("help", self.t("Help", "Aide")), ("settings", self.t("Settings", "Paramètres"))] {
             x -= p.measure(label, 13.5, Semi) + 24.0;
             self.tab(p, id, label, x);
@@ -83,53 +75,32 @@ impl App {
 
     fn tab(&mut self, p: &Painter, id: &'static str, label: &str, x: f32) -> f32 {
         let (tw, on, key) = (p.measure(label, 13.5, Semi) + 24.0, self.page == id, format!("nav{id}"));
-        p.text(label, x + 12.0, 28.0, 13.5, Semi, if on || self.is_hot(&key) { TEXT } else { MUTE });
-        if on { p.fill(r(x + 12.0, TOP - 3.0, tw - 24.0, 3.0), ACCENT); }
+        if on { p.round_box(r(x, 9.0, tw, 30.0), 15.0, RAISED, NONE); }
+        p.text(label, x + 12.0, 24.0, 13.5, Semi, if on || self.is_hot(&key) { TEXT } else { MUTE });
         self.on(r(x, 0.0, tw, TOP), key, move |a| { a.page = id; a.scroll = 0.0; });
         tw
     }
 
     /// The colour that stands for what viewers get right now.
-    fn state_color(&self) -> Color { match self.snap.state { "live" => GREEN, "offline" => MUTE, _ => ACCENT } }
+    fn state_color(&self) -> Color { match self.snap.state { "live" => GREEN, "offline" => DIM, _ => ACCENT } }
 
     fn status_bar(&mut self, p: &Painter, w: f32, h: f32) {
-        let cy = h - BAR / 2.0;
-        p.fill(r(0.0, h - BAR, w, BAR), BARS);
-        p.line(0.0, h - BAR + 0.5, w, h - BAR + 0.5, LINE);
-        let s = match self.snap.state {
-            "live" => "LIVE",
-            "delayed" => self.t("DELAYED", "DIFFÉRÉ"),
-            "buffering" => self.t("BUFFERING", "MISE EN TAMPON"),
-            "switching" => self.t("SWITCHING", "BASCULE"),
-            _ => self.t("OFFLINE", "HORS LIGNE"),
-        };
-        p.dot(24.0, cy, 4.0, self.state_color());
-        let mut x = 35.0 + p.text(s, 35.0, cy, 12.0, Bold, self.state_color()) + 20.0;
+        let cy = h - BAR / 2.0 - 3.0;
+        p.fill(r(0.0, h - BAR, w, BAR), MAIN);
+        let mut x = 26.0;
         if self.snap.state != "offline" {
+            if self.page != "dashboard" { p.dot(29.0, cy, 3.5, self.state_color()); x = 41.0; }
             let up = self.snap.uptime;
-            x += p.text(&format!("{:02}:{:02}:{:02}", up / 3600, up / 60 % 60, up % 60), x, cy, 13.0, Num, SOFT) + 20.0;
-            if self.snap.bitrate > 0 { x += p.text(&format!("OBS {} kb/s", self.snap.bitrate), x, cy, 12.0, Regular, if self.snap.bitrate_limit > 0 { AMBER } else { MUTE }) + 20.0; }
-            x += p.text(&self.tf("Sent {}", "Envoyé {}", &[&human(self.snap.bytes_out)]), x, cy, 12.0, Regular, MUTE) + 20.0;
+            x += p.text(&format!("{:02}:{:02}:{:02}", up / 3600, up / 60 % 60, up % 60), x, cy, 12.5, Semi, SOFT) + 18.0;
+            if self.snap.bitrate > 0 { x += p.text(&format!("{} kb/s", self.snap.bitrate), x, cy, 12.5, Regular, if self.snap.bitrate_limit > 0 { AMBER } else { MUTE }) + 18.0; }
         }
         if let (Some(n), true) = (self.snap.armed, self.page != "dashboard") {
-            let s = armed_label(n);
-            let tw = p.text(&s, x, cy, 12.0, Bold, AMBER);
+            let tw = p.text(&armed_label(n), x, cy, 12.5, Semi, AMBER);
             self.on(r(x - 8.0, h - BAR, tw + 16.0, BAR), "armed", |a| { a.page = "dashboard"; a.scroll = 0.0; });
         }
-
-        let mut x = w - 14.0;
-        for (l, name) in [("fr", "FR"), ("en", "EN"), ("pl", "PL")] {
-            let (on, id) = (self.snap.cfg.lang == l, format!("lang{l}"));
-            x -= 30.0;
-            if on { p.round_box(r(x, cy - 10.0, 30.0, 20.0), 5.0, SELECT, NONE); }
-            p.centre(name, x + 15.0, cy, 11.5, Bold, if on || self.is_hot(&id) { TEXT } else { MUTE });
-            self.on(r(x, h - BAR, 30.0, BAR), id, move |a| a.set("lang", l));
-        }
-        let (by, site, hot) = (self.t("Designed by ", "Conçu par "), "www.vantixfps.pl", self.is_hot("designer"));
-        x -= 18.0;
-        let sw = p.right(site, x, cy, 12.0, Semi, if hot { TEXT } else { ACCENT });
-        let bw = p.right(by, x - sw, cy, 12.0, Regular, MUTE);
-        self.on(r(x - sw - bw, h - BAR, sw + bw, BAR), "designer", |_| { win::open(crate::DESIGNER); });
+        let hot = self.is_hot("designer");
+        let sw = p.right("www.vantixfps.pl", w - 26.0, cy, 12.5, Regular, if hot { TEXT } else { MUTE });
+        self.on(r(w - 26.0 - sw, h - BAR, sw, BAR), "designer", |_| { win::open(crate::DESIGNER); });
     }
 
     fn problem(&self) -> String {
@@ -139,20 +110,13 @@ impl App {
     }
 
     fn dashboard(&mut self, p: &Painter, w: f32, h: f32) {
-        let (x, bw) = board(w);
-        let y = TOP + ((h - TOP - BAR - BOARD) / 2.0).max(14.0);
+        let cx = w / 2.0;
+        let y = TOP + ((h - TOP - BAR - 48.0 - BOARD) / 2.0).max(8.0);
         let cur = if self.snap.state == "offline" { self.snap.target } else { self.snap.current };
         let up = cur > self.number_before;
         self.number_before = cur;
-        self.now_showing(p, x, y, bw - 392.0 - 36.0, cur, up);
-        self.chooser(p, x + bw - 392.0, y);
-        self.timeline(p, x, y + LINE_AT, bw, cur);
-        self.platforms(p, x, y + LINE_AT + 140.0, bw, up);
-    }
 
-    /// What viewers get right now, in one sentence and one number.
-    fn now_showing(&mut self, p: &Painter, x: f32, y: f32, w: f32, cur: i32, up: bool) {
-        let (target, lag) = (self.snap.target, self.snap.cfg.stream_lag);
+        let target = self.snap.target;
         let s = match self.snap.state {
             "buffering" => self.tf("{}s delay starts in {}s", "Délai de {} s dans {} s", &[&target, &self.snap.remaining]),
             "switching" => self.t("Switching at the next keyframe", "Bascule à la prochaine image clé").into(),
@@ -161,76 +125,45 @@ impl App {
             _ if target > 0 => self.t("The next stream starts with a delay of", "Le prochain direct démarre avec").into(),
             _ => self.t("Ready for your next stream", "Prêt pour le prochain direct").to_string(),
         };
-        p.cut(&s, x, y + 22.0, 17.0, Semi, self.state_color(), w);
-        let tint = self.glide("tint", if cur > 0 { 1.0 } else { 0.0 });
-        let c = mix(TEXT, ACCENT, tint);
-        let mut end = x;
-        for (s, a, dy) in self.rolling("number", &cur.to_string(), up) { end = p.big_number(&s, x, y + 122.0 + dy * 34.0, 176.0, fade(c, a)); }
+        let sw = p.centre(&s, cx + 8.0, y + 12.0, 15.5, Semi, SOFT);
+        p.dot(cx - sw / 2.0 - 6.0, y + 12.5, 4.0, self.state_color());
+        let mut end = cx;
+        for (s, a, dy) in self.rolling("number", &cur.to_string(), up) { end = p.big_number(&s, cx, y + 118.0 + dy * 34.0, 188.0, fade(TEXT, a)); }
         let ux = self.glide("unitx", end.round_ties_even());
-        p.text("s", ux + 10.0, y + 166.0, 44.0, Num, MUTE);
+        p.text("s", ux + 8.0, y + 164.0, 40.0, Num, DIM);
 
-        let problem = self.problem();
-        let (text, c, setup) = if !problem.is_empty() { (problem, RED, false) }
-            else if self.snap.bitrate_limit > 0 { (self.tf("OBS sends {} kb/s, Kick allows {} and cuts the stream. Lower the bitrate in OBS.", "OBS envoie {} kb/s, Kick en accepte {} et coupe le direct. Baissez le débit dans OBS.", &[&self.snap.bitrate, &self.snap.bitrate_limit]), AMBER, false) }
-            else if self.snap.keyframe_gap > 0 {
-                let g = format!("{:.1}", self.snap.keyframe_gap as f64 / 1000.0);
-                (self.tf("OBS sends a keyframe every {}s, platforms want 2s. Click to see how to fix it.", "OBS envoie une image clé toutes les {} s au lieu de 2 s. Cliquez pour corriger.", &[&g]), AMBER, true)
-            }
-            else if self.snap.state == "offline" { (self.t("Waiting for OBS. See Setup if this is your first time.", "En attente d'OBS. Voir Installation pour la première utilisation.").into(), MUTE, false) }
-            else if target > 0 && lag > 0 { (self.tf("VantixDelay adds {}s to your normal {}s of stream lag.", "VantixDelay ajoute {} s à votre latence habituelle de {} s.", &[&(target - lag), &lag]), MUTE, false) }
-            else { return };
-        let end = p.para(&text, x, y + 214.0, w, 13.5, if setup && self.is_hot("keygap") { TEXT } else { c });
-        if setup { self.on(r(x, y + 212.0, w, end - y - 210.0), "keygap", |a| { a.page = "setup"; a.scroll = 0.0; }); }
+        self.timeline(p, cx - 290.0, y + 250.0, 580.0, cur);
+        self.controls(p, cx - 290.0, y + 332.0);
+        self.info(p, cx, y + 456.0);
+        self.platforms(p, cx, h - BAR - 28.0);
     }
 
-    /// Picks a delay. It applies right away, or waits for GO once ARM was pressed.
-    fn chooser(&mut self, p: &Painter, x: f32, y: f32) {
+    /// One row: how much, ARM, and the button that does it. Below it the usual values.
+    fn controls(&mut self, p: &Painter, x: f32, y: f32) {
         let armed = self.snap.armed;
-        let (target, last) = (self.snap.target, self.snap.cfg.last_delay);
-        let lit = self.glide("armed", if armed.is_some() { 1.0 } else { 0.0 });
-        p.round_box(r(x, y, 392.0, 292.0), 10.0, CARD, mix(CARD, AMBER, lit));
-        let (x, w) = (x + 20.0, 352.0);
-        p.text(if armed.is_some() { self.t("Prepared, not applied yet", "Préparé, pas encore appliqué") } else { self.t("Choose a delay", "Choisissez un délai") }, x, y + 26.0, 14.0, Semi, mix(SOFT, AMBER, lit));
-        if armed.is_some() {
-            let n = self.snap.armed_in;
-            if n > 0 { p.right(&self.tf("Ready in {}s", "Prêt dans {} s", &[&n]), x + w, y + 26.0, 12.5, Semi, MUTE); }
-            else { p.right(self.t("Ready", "Prêt"), x + w, y + 26.0, 12.5, Semi, GREEN); }
-        }
+        let (target, on) = (self.snap.target, armed.is_some());
+        let (val, lit) = (armed.unwrap_or(self.snap.cfg.last_delay), self.glide("armed", if on { 1.0 } else { 0.0 }));
 
-        let (b, val) = (r(x, y + 46.0, w, 56.0), armed.unwrap_or(last));
-        p.round_box(b, 7.0, FIELD, FIELD_LINE);
-        for (s, id, bx) in [("−", "minus", b.x), ("+", "plus", b.right() - 56.0)] {
-            if self.is_hot(id) { p.round_box(r(bx + 4.0, b.y + 4.0, 48.0, 48.0), 5.0, RAISED, NONE); }
-            p.centre(s, bx + 28.0, b.y + 27.0, 22.0, Regular, TEXT);
-        }
+        let b = r(x, y, 200.0, 54.0);
+        p.round_box(b, 14.0, CARD, NONE);
+        for (s, id, bx) in [("−", "minus", b.x), ("+", "plus", b.right() - 54.0)] { p.centre(s, bx + 27.0, b.y + 26.0, 21.0, Regular, if self.is_hot(id) { TEXT } else { MUTE }); }
         let v = val.to_string();
-        let (vw, sw) = (p.measure(&v, 28.0, Num), p.measure("s", 16.0, Num));
-        let vx = b.x + (w - vw - sw - 4.0) / 2.0;
-        p.text(&v, vx, b.y + 28.0, 28.0, Num, TEXT);
-        p.text("s", vx + vw + 4.0, b.y + 32.0, 16.0, Num, MUTE);
-        self.on(r(b.x, b.y, 56.0, 56.0), "minus", move |a| a.set_value((val - 1).max(0) / 5 * 5));
-        self.on(r(b.right() - 56.0, b.y, 56.0, 56.0), "plus", move |a| a.set_value(val / 5 * 5 + 5));
-        let mid = r(b.x + 60.0, b.y + 1.0, w - 120.0, 54.0);
+        let (vw, sw) = (p.measure(&v, 20.0, Num), p.measure("s", 14.0, Num));
+        let vx = b.x + (b.w - vw - sw - 3.0) / 2.0;
+        p.text(&v, vx, b.y + 27.0, 20.0, Num, TEXT);
+        p.text("s", vx + vw + 3.0, b.y + 29.5, 14.0, Num, MUTE);
+        self.on(r(b.x, b.y, 54.0, 54.0), "minus", move |a| a.set_value((val - 1).max(0) / 5 * 5));
+        self.on(r(b.right() - 54.0, b.y, 54.0, 54.0), "plus", move |a| a.set_value(val / 5 * 5 + 5));
+        let mid = r(b.x + 56.0, b.y + 2.0, b.w - 112.0, 50.0);
         self.hit(mid, "value", Do::Text(Rc::new(move |a| a.edit(mid, &val.to_string(), false, true, Rc::new(|a, s| if let Ok(n) = s.trim().parse() { a.set_value(n) })))));
 
-        for (i, sec) in [0, 15, 30, 60].into_iter().enumerate() {
-            let (b, id) = (r(x + i as f32 * 90.0, y + 114.0, 82.0, 42.0), format!("p{sec}"));
-            let on = self.glide(&format!("preset{i}"), if armed.unwrap_or(target) == sec { 1.0 } else { 0.0 });
-            p.round_box(b, 7.0, mix(if self.is_hot(&id) { RAISED } else { CARD }, if armed.is_some() { AMBER_DIM } else { SELECT }, on), mix(FIELD_LINE, if armed.is_some() { AMBER } else { ACCENT }, on));
-            let label = if sec == 0 { self.t("Live", "Direct").to_string() } else { format!("{sec}s") };
-            p.centre(&label, b.x + 41.0, b.y + 21.0, 14.0, Semi, TEXT);
-            self.on(b, id, move |a| { if a.snap.armed.is_some() { a.engine.arm(Some(sec)) } else { a.engine.set_delay(sec) }; a.refresh(); });
-        }
+        let b = r(x + 212.0, y, 116.0, 54.0);
+        p.round_box(b, 14.0, if self.is_hot("arm") { RAISED } else { CARD }, NONE);
+        p.centre(if on { self.t("Cancel", "Annuler") } else { self.t("ARM", "ARMER") }, b.x + b.w / 2.0, b.y + 27.0, 15.0, Semi, if on { SOFT } else { AMBER });
+        self.on(b, "arm", |a| { if a.snap.armed.is_some() { a.engine.disarm() } else { a.engine.arm(None) } a.refresh(); });
 
-        let (left, main) = (r(x, y + 172.0, 116.0, 56.0), r(x + 126.0, y + 172.0, w - 126.0, 56.0));
-        let (hot, on) = (self.is_hot("arm"), armed.is_some());
-        p.round_box(left, 7.0, if hot { RAISED } else { CARD }, if on { FIELD_LINE } else { AMBER });
-        p.centre(if on { self.t("Cancel", "Annuler") } else { self.t("ARM", "ARMER") }, left.x + 58.0, left.y + 28.0, 14.5, if on { Semi } else { Bold }, if on { SOFT } else { AMBER });
-        self.on(left, "arm", |a| { if a.snap.armed.is_some() { a.engine.disarm() } else { a.engine.arm(None) } a.refresh(); });
-
-        let hot = self.is_hot("go");
-        let base = mix(if hot { BLUE_HOT } else { BLUE }, if hot { rgb(255, 205, 120) } else { AMBER }, lit);
-        p.round_box(main, 7.0, base, NONE);
+        let (b, hot) = (r(x + 340.0, y, 240.0, 54.0), self.is_hot("go"));
+        p.round_box(b, 14.0, mix(if hot { WHITE } else { rgb(232, 234, 238) }, if hot { rgb(255, 205, 120) } else { AMBER }, lit), NONE);
         let go = match armed {
             Some(0) => self.t("GO: back to live", "GO : direct").into(),
             Some(n) => format!("GO: {n}s"),
@@ -238,16 +171,41 @@ impl App {
             None => self.t("Enable Delay", "Activer le délai").to_string(),
         };
         let key = if on { "armed" } else if target > 0 { "off" } else { "on" };
-        let ink = if on { rgb(28, 18, 2) } else { WHITE };
         if self.go_before == key { self.retext("go", &go); } // only the number changed
         self.go_before = key;
-        let cx = main.x + main.w / 2.0;
-        for (s, a, dy) in self.rolling("go", &go, on) { p.centre(&s, cx, main.y + 28.0 + dy * 9.0, 15.5, Bold, fade(ink, a)); }
-        self.on(main, "go", |a| { a.engine.toggle(); a.refresh(); });
+        for (s, a, dy) in self.rolling("go", &go, on) { p.centre(&s, b.x + b.w / 2.0, b.y + 27.0 + dy * 9.0, 15.0, Semi, fade(MAIN, a)); }
+        self.on(b, "go", |a| { a.engine.toggle(); a.refresh(); });
 
-        let note = if on { self.t("Nothing changes for viewers until you press GO.", "Rien ne change pour les spectateurs avant GO.") }
-            else { self.t("ARM prepares a delay first. You apply it later with GO.", "ARMER prépare un délai. Vous l'appliquez ensuite avec GO.") };
-        p.para(note, x, y + 240.0, w, 12.5, MUTE);
+        let mut bx = x + 290.0 - 4.0 * 36.0 - 9.0;
+        for sec in [0, 15, 30, 60] {
+            let (b, id, on) = (r(bx, y + 70.0, 72.0, 32.0), format!("p{sec}"), armed.unwrap_or(target) == sec);
+            if on { p.round_box(b, 16.0, RAISED, NONE); }
+            let label = if sec == 0 { self.t("Live", "Direct").to_string() } else { format!("{sec}s") };
+            p.centre(&label, b.x + 36.0, b.y + 16.0, 13.5, Semi, if on || self.is_hot(&id) { TEXT } else { MUTE });
+            self.on(b, id, move |a| { if a.snap.armed.is_some() { a.engine.arm(Some(sec)) } else { a.engine.set_delay(sec) }; a.refresh(); });
+            bx += 78.0;
+        }
+    }
+
+    /// The only line of small print: a problem, or what the thing under the pointer does.
+    fn info(&mut self, p: &Painter, cx: f32, y: f32) {
+        let (target, lag, armed_in) = (self.snap.target, self.snap.cfg.stream_lag, self.snap.armed_in);
+        let problem = self.problem();
+        let (text, c, setup) = if !problem.is_empty() { (problem, RED, false) }
+            else if self.snap.bitrate_limit > 0 { (self.tf("OBS sends {} kb/s, Kick allows {} and cuts the stream. Lower the bitrate in OBS.", "OBS envoie {} kb/s, Kick en accepte {} et coupe le direct. Baissez le débit dans OBS.", &[&self.snap.bitrate, &self.snap.bitrate_limit]), AMBER, false) }
+            else if self.snap.keyframe_gap > 0 {
+                let g = format!("{:.1}", self.snap.keyframe_gap as f64 / 1000.0);
+                (self.tf("OBS sends a keyframe every {}s, platforms want 2s. Click to see how to fix it.", "OBS envoie une image clé toutes les {} s au lieu de 2 s. Cliquez pour corriger.", &[&g]), AMBER, true)
+            }
+            else if self.snap.armed.is_some() && armed_in > 0 { (self.tf("Ready in {}s", "Prêt dans {} s", &[&armed_in]), MUTE, false) }
+            else if self.snap.armed.is_some() { (self.t("Ready. Nothing changes for viewers until you press GO.", "Prêt. Rien ne change pour les spectateurs avant GO.").into(), MUTE, false) }
+            else if self.is_hot("arm") { (self.t("ARM prepares a delay first. You apply it later with GO.", "ARMER prépare un délai. Vous l'appliquez ensuite avec GO.").into(), MUTE, false) }
+            else if self.is_hot("line") { (self.t("Drag the line to prepare a delay", "Glissez sur la ligne pour préparer un délai").into(), MUTE, false) }
+            else if self.snap.state == "offline" { (self.t("Waiting for OBS. See Setup if this is your first time.", "En attente d'OBS. Voir Installation pour la première utilisation.").into(), MUTE, false) }
+            else if target > 0 && lag > 0 { (self.tf("VantixDelay adds {}s to your normal {}s of stream lag.", "VantixDelay ajoute {} s à votre latence habituelle de {} s.", &[&(target - lag), &lag]), MUTE, false) }
+            else { return };
+        let end = p.para_centre(&text, cx, y, 580.0, 13.5, if setup && self.is_hot("keygap") { TEXT } else { c });
+        if setup { self.on(r(cx - 290.0, y, 580.0, end - y), "keygap", |a| { a.page = "setup"; a.scroll = 0.0; }); }
     }
 
     /// The last seconds of the stream: right is OBS now, further left is longer ago. Drag on it to prepare a delay.
@@ -256,100 +214,67 @@ impl App {
         if self.drag_id != "line" { // the scale must not move under the pointer
             let need = [60, cur, self.snap.target, armed.unwrap_or(0), if inst { self.snap.cfg.buffer_seconds } else { 0 }].into_iter().max().unwrap_or(60);
             let step = match need { ..=60 => 10, ..=120 => 20, ..=300 => 50, _ => 100 };
-            self.span = ((need + step - 1) / step * step, step);
+            self.span = (need + step - 1) / step * step;
         }
-        let (span, step) = self.span;
-
-        p.text(self.t("Timeline", "Chronologie"), x, y + 13.0, 14.0, Semi, SOFT);
-        let tw = p.measure(self.t("Timeline", "Chronologie"), 14.0, Semi);
-        p.text(self.t("Drag on it to prepare a delay", "Glissez dessus pour préparer un délai"), x + tw + 12.0, y + 13.5, 12.5, Regular, MUTE);
-        let names = [("m1", "instant", self.t("Instant Mode", "Instant Mode")), ("m2", "overlay", self.t("Overlay mode", "Overlay mode"))];
-        let mut mx = x + w;
-        for (id, mode, name) in names.into_iter().rev() {
-            let (tw, on) = (p.measure(name, 12.5, Semi) + 24.0, self.snap.cfg.mode == mode);
-            mx -= tw;
-            if on { p.round_box(r(mx, y, tw, 26.0), 6.0, SELECT, NONE); }
-            p.centre(name, mx + tw / 2.0, y + 13.0, 12.5, Semi, if on || self.is_hot(id) { TEXT } else { MUTE });
-            self.on(r(mx, y, tw, 26.0), id, move |a| a.set("mode", mode));
-            mx -= 4.0;
-        }
-
-        let track = r(x, y + 72.0, w, 26.0);
-        let (right, len) = (x + w - 10.0, w - 20.0);
-        let at = |s: f32| right - (s / span as f32).clamp(0.0, 1.0) * len;
-        p.round_box(track, 6.0, FIELD, FIELD_LINE);
-        let st = p.save();
-        p.clip_path(&Path::round(track, 6.0));
-        let ready = if self.snap.streaming { (self.snap.buffered + lag).min(span) } else { 0 };
-        if ready > 0 { let l = if ready == span { x } else { at(ready as f32) }; p.fill(r(l, track.y, x + w - l, 26.0), RAISED); }
+        let span = self.span;
+        let at = |s: f32| x + w - (s / span as f32).clamp(0.0, 1.0) * w;
+        let bar = |l: f32, c: Color| if x + w - l > 1.0 { p.round_box(r(l, y - 2.0, x + w - l, 4.0), 2.0, c, NONE); };
+        bar(x, RAISED);
+        if self.snap.streaming { bar(at((self.snap.buffered + lag) as f32), BUFFER); }
         let seen = self.glide("seen", cur as f32);
-        if seen > 0.0 { let l = at(seen); p.fill(r(l, track.y, x + w - l, 26.0), if self.snap.state == "offline" { SELECT } else { BLUE }); }
-        p.restore(st);
-        let mut s = 0;
-        while s <= span {
-            let tx = at(s as f32);
-            p.line(tx, track.bottom() + 3.0, tx, track.bottom() + 7.0, DIM);
-            if s == 0 { p.right(self.t("OBS now", "OBS"), x + w, y + 114.0, 12.0, Semi, SOFT); }
-            else if s < span || tx - x > 14.0 { p.centre(&format!("-{s}s"), tx, y + 114.0, 12.0, Num, MUTE); }
-            else { p.text(&format!("-{s}s"), x, y + 114.0, 12.0, Num, MUTE); }
-            s += step;
-        }
-        // Two rows, so the labels never cover each other.
-        let flag = |s: f32, label: &str, row: f32, c: Color| {
-            let (fx, lw) = (at(s), p.measure(label, 12.5, Semi));
-            p.fill(r(fx - 1.5, y + row + 9.0, 3.0, track.bottom() - y - row - 9.0), c);
-            p.text(label, (fx - lw / 2.0).clamp(x, x + w - lw), y + row, 12.5, Semi, c);
-            fx
-        };
-        flag(seen, self.t("Viewers", "Spectateurs"), 58.0, TEXT);
+        bar(at(seen), if self.snap.state == "offline" { BUFFER } else { BLUE });
+        p.text(&format!("-{span}s"), x, y + 24.0, 12.0, Regular, DIM);
+        p.right(self.t("OBS now", "OBS"), x + w, y + 24.0, 12.0, Regular, DIM);
+
+        let label = |s: &str, fx: f32, c: Color| { let lw = p.measure(s, 12.5, Semi); p.text(s, (fx - lw / 2.0).clamp(x, x + w - lw), y - 24.0, 12.5, Semi, c); lw };
+        let (sx, viewers) = (at(seen), self.t("Viewers", "Spectateurs"));
+        p.dot(sx, y, 9.0, MAIN);
+        p.dot(sx, y, 6.5, TEXT);
+        let mut free = true;
         if let Some(n) = armed {
-            let fx = flag(n as f32, &armed_label(n), 40.0, AMBER);
-            p.dot(fx, track.y + 13.0, if self.drag_id == "line" { 9.0 } else { 7.0 }, AMBER);
+            let fx = at(n as f32);
+            p.dot(fx, y, if self.drag_id == "line" { 13.0 } else { 11.0 }, MAIN);
+            p.dot(fx, y, if self.drag_id == "line" { 10.0 } else { 8.5 }, AMBER);
+            let lw = label(&armed_label(n), fx, AMBER);
+            // The prepared delay matters more than the word next to it.
+            free = (fx - sx).abs() > lw + p.measure(viewers, 12.5, Semi);
         }
+        if free { label(viewers, sx, MUTE); }
         let mut last = armed.unwrap_or(-1);
-        self.hit(r(x, y + 34.0, w, 90.0), "line", Do::Drag(Box::new(move |a, px| {
-            let v = (((right - px) / len * span as f32).round() as i32).clamp(0, span);
+        self.hit(r(x - 12.0, y - 32.0, w + 24.0, 64.0), "line", Do::Drag(Box::new(move |a, px| {
+            let v = (((x + w - px) / w * span as f32).round() as i32).clamp(0, span);
             let v = if v <= lag { 0 } else { v };
             if v != last { last = v; a.engine.arm(Some(v)); a.refresh(); }
         })));
     }
 
-    fn pill(&self, p: &Painter, d: &DestStatus, x: f32, cy: f32) {
-        let s = match d.state {
-            "live" => "LIVE",
-            "connecting" => self.t("CONNECTING", "CONNEXION"),
-            "error" => self.t("ERROR", "ERREUR"),
-            "off" => self.t("OFF", "DÉSACTIVÉ"),
-            _ => self.t("WAITING FOR STREAM", "EN ATTENTE DU FLUX"),
-        };
-        let c = match d.state { "live" => GREEN, "error" => RED, _ => MUTE };
-        p.round_box(r(x, cy - 9.0, p.measure(s, 10.0, Bold) + 14.0, 18.0), 5.0, mix(CARD, c, 0.16), NONE);
-        p.text(s, x + 7.0, cy, 10.0, Bold, c);
+    /// What a platform is doing, as a dot and a word.
+    fn state_of(&self, d: &DestStatus) -> (Color, &'static str) {
+        match d.state {
+            "live" => (GREEN, "Live"),
+            "connecting" => (ACCENT, self.t("Connecting", "Connexion")),
+            "error" => (RED, self.t("Error", "Erreur")),
+            "off" => (DIM, self.t("Off", "Désactivé")),
+            _ => (DIM, self.t("Waiting for stream", "En attente du flux")),
+        }
     }
 
-    fn platforms(&mut self, p: &Painter, x: f32, y: f32, w: f32, up: bool) {
-        // Enabled destinations first; four fit.
+    /// The platforms in use, in one quiet row.
+    fn platforms(&mut self, p: &Painter, cx: f32, cy: f32) {
         let l = std::mem::take(&mut self.snap.destinations);
-        let mut order: Vec<usize> = (0..l.len()).collect();
-        order.sort_by_key(|i| !l[*i].enabled);
-        let mut title = self.t("Platforms", "Plateformes").to_string();
-        if l.len() > 4 { title += &format!("  (+{})", l.len() - 4); }
-        p.text(&title, x, y + 8.0, 14.0, Semi, SOFT);
-        let cw = (w - 12.0) / 2.0;
-        for (i, d) in order.iter().take(4).map(|i| &l[*i]).enumerate() {
-            let (live, id) = (d.state == "live", format!("card{i}"));
-            let b = r(x + (i % 2) as f32 * (cw + 12.0), y + 26.0 + (i / 2) as f32 * 56.0, cw, 48.0);
-            p.round_box(b, 8.0, if self.is_hot(&id) { RAISED } else { CARD }, NONE);
-            let cy = b.y + 24.0;
-            mark(p, &d.platform, b.x + 28.0, cy, 20.0, if live { TEXT } else if d.enabled { MUTE } else { DIM });
-            let nw = p.cut(&d.name, b.x + 52.0, cy, 14.0, Semi, if d.enabled { TEXT } else { MUTE }, 130.0).min(130.0);
-            self.pill(p, d, b.x + 62.0 + nw, cy);
-            if d.enabled {
-                let c = if live && d.current > 0 { ACCENT } else if live { TEXT } else { DIM };
-                p.right("s", b.right() - 18.0, cy + 2.5, 13.0, Num, MUTE);
-                for (s, a, dy) in self.rolling(&format!("card{}", d.id), &d.current.to_string(), up) { p.right(&s, b.right() - 28.0, cy + dy * 9.0, 20.0, Num, fade(c, a)); }
-            }
-            self.on(b, id, |a| { a.page = "multi"; a.scroll = 0.0; });
+        let used: Vec<_> = l.iter().filter(|d| d.enabled).take(6).collect();
+        let cur = self.snap.current;
+        let names: Vec<_> = used.iter().map(|d| if d.state == "live" && d.current != cur { format!("{}  {}s", d.name, d.current) } else { d.name.clone() }).collect();
+        let wide = |s: &str| 22.0 + p.measure(s, 13.0, Semi).min(140.0) + 13.0;
+        let mut x = cx - (names.iter().map(|n| wide(n)).sum::<f32>() + 30.0 * (names.len().max(1) - 1) as f32) / 2.0;
+        for (i, (d, n)) in used.iter().zip(&names).enumerate() {
+            let (id, w) = (format!("card{i}"), wide(n));
+            let c = if self.is_hot(&id) { TEXT } else if d.state == "live" { SOFT } else { MUTE };
+            mark(p, &d.platform, x + 7.0, cy, 14.0, c);
+            p.cut(n, x + 22.0, cy, 13.0, Semi, c, 140.0);
+            p.dot(x + w - 3.0, cy + 0.5, 3.0, self.state_of(d).0);
+            self.on(r(x - 10.0, cy - 16.0, w + 20.0, 32.0), id, |a| { a.page = "multi"; a.scroll = 0.0; });
+            x += w + 30.0;
         }
         self.snap.destinations = l;
     }
@@ -367,7 +292,7 @@ impl App {
         let ((x, bw), hot) = (column(w), self.is_hot(id));
         p.text(label, x, y + 9.0, 12.5, Semi, MUTE);
         let b = r(x, y + 22.0, bw, 42.0);
-        p.round_box(b, 9.0, FIELD, if hot { ACCENT } else { FIELD_LINE });
+        p.round_box(b, 12.0, if hot { RAISED } else { FIELD }, NONE);
         p.draw(shown.unwrap_or(&value), x + 14.0, y + 43.0, 13.5, Regular, TEXT, -1, true, bw - 60.0);
         p.icon(COPY, b.right() - 22.0, y + 43.0, 16.0, if hot { ACCENT } else { MUTE }, false);
         self.on(b, id, move |a| a.copy(&value));
@@ -376,8 +301,8 @@ impl App {
 
     fn switch(&mut self, p: &Painter, id: &str, on: bool, x: f32, cy: f32, click: impl Fn(&mut App) + 'static) {
         let b = r(x, cy - 11.0, 40.0, 22.0);
-        p.round_box(b, 11.0, if on { BLUE } else { FIELD }, if self.is_hot(id) { ACCENT } else if on { BLUE } else { DIM });
-        p.dot(if on { x + 29.0 } else { x + 11.0 }, cy, 7.5, if on { WHITE } else { MUTE });
+        p.round_box(b, 11.0, if on { BLUE } else if self.is_hot(id) { KNOB } else { BUFFER }, NONE);
+        p.dot(if on { x + 29.0 } else { x + 11.0 }, cy, 7.5, if on { WHITE } else { SOFT });
         self.on(b, id, click);
     }
 
@@ -395,7 +320,7 @@ impl App {
         let pick = Rc::new(pick);
         for (v, label) in l {
             let (v, w, key) = (*v, p.measure(label, 13.0, Semi) + 30.0, format!("{id}{v}"));
-            p.round_box(r(x, y, w, 36.0), 7.0, if self.is_hot(&key) { RAISED } else { CARD }, FIELD_LINE);
+            p.round_box(r(x, y, w, 36.0), 18.0, if self.is_hot(&key) { BUFFER } else { RAISED }, NONE);
             p.centre(label, x + w / 2.0, y + 18.0, 13.0, Semi, SOFT);
             let f = pick.clone();
             self.on(r(x, y, w, 36.0), key, move |a| f(a, v));
@@ -407,14 +332,14 @@ impl App {
     /// A box that turns into a text box when clicked. `shown` is what it says until then.
     #[allow(clippy::too_many_arguments)]
     fn field(&mut self, p: &Painter, id: &str, shown: &str, empty: bool, value: String, secret: bool, b: Rect, done: Done) {
-        p.round_box(b, 8.0, FIELD, if self.is_hot(id) { ACCENT } else { FIELD_LINE });
+        p.round_box(b, 10.0, FIELD, if self.is_hot(id) { BUFFER } else { NONE });
         p.cut(shown, b.x + 12.0, b.y + b.h / 2.0, 13.0, Regular, if empty { MUTE } else { TEXT }, b.w - 24.0);
         self.hit(b, id, Do::Text(Rc::new(move |a| a.edit(r(b.x + 12.0, b.y, b.w - 24.0, b.h), &value, secret, false, done.clone()))));
     }
 
     fn main_button(&mut self, p: &Painter, id: &str, label: &str, b: Rect, px: f32, click: impl Fn(&mut App) + 'static) {
-        p.round_box(b, 7.0, if self.is_hot(id) { BLUE_HOT } else { BLUE }, NONE);
-        p.centre(label, b.x + b.w / 2.0, b.y + b.h / 2.0, px, Semi, WHITE);
+        p.round_box(b, b.h / 2.0, if self.is_hot(id) { WHITE } else { rgb(232, 234, 238) }, NONE);
+        p.centre(label, b.x + b.w / 2.0, b.y + b.h / 2.0, px, Semi, MAIN);
         self.on(b, id, click);
     }
 
@@ -423,10 +348,9 @@ impl App {
     fn slider(&mut self, p: &Painter, id: &str, shown: &str, steps: i32, cur: i32, x: f32, y: f32, w: f32, pick: impl Fn(&mut App, i32) + 'static) {
         let (left, len, cy) = (x + 9.0, w - 18.0 - 52.0, y + 15.0);
         let (at, held) = (left + len * cur as f32 / (steps - 1) as f32, self.drag_id == id);
-        p.round_box(r(left - 3.0, cy - 3.0, len + 6.0, 6.0), 3.0, RAISED, NONE);
-        if cur > 0 { p.round_box(r(left - 3.0, cy - 3.0, at - left + 3.0, 6.0), 3.0, BLUE, NONE); }
-        p.dot(at, cy, if held { 10.0 } else { 9.0 }, if held || self.is_hot(id) { ACCENT } else { BLUE });
-        p.dot(at, cy, if held { 7.0 } else { 6.5 }, WHITE);
+        p.round_box(r(left - 3.0, cy - 2.0, len + 6.0, 4.0), 2.0, BUFFER, NONE);
+        if cur > 0 { p.round_box(r(left - 3.0, cy - 2.0, at - left + 3.0, 4.0), 2.0, BLUE, NONE); }
+        p.dot(at, cy, if held { 9.0 } else if self.is_hot(id) { 8.0 } else { 7.0 }, WHITE);
         p.right(shown, x + w, cy, 13.0, Semi, TEXT);
         let mut last = cur;
         self.hit(r(x - 4.0, y, len + 26.0, 30.0), id, Do::Drag(Box::new(move |a, px| {
@@ -436,7 +360,7 @@ impl App {
     }
 
     fn tile(&mut self, p: &Painter, id: String, on: bool, b: Rect, click: impl Fn(&mut App) + 'static) {
-        p.round_box(b, 8.0, if on { SELECT } else { FIELD }, if on { ACCENT } else if self.is_hot(&id) { MUTE } else { FIELD_LINE });
+        p.round_box(b, 10.0, if on { BUFFER } else if self.is_hot(&id) { RAISED } else { CARD }, NONE);
         self.on(b, id, click);
     }
 
@@ -450,10 +374,15 @@ impl App {
             let key = |k: &str| format!("{k}{}", d.id);
             let edit = |k: &'static str, v: bool| { let id = d.id.clone(); move |a: &mut App| { a.change(&[("op", "edit".into()), ("id", id.clone().into()), (k, v.into())]); } };
             let text = |k: &'static str| { let id = d.id.clone(); move |a: &mut App, s: String| { a.change(&[("op", "edit".into()), ("id", id.clone().into()), (k, s.into())]); } };
-            p.round_box(r(x, y, bw, 128.0), 8.0, CARD, NONE);
-            mark(p, &d.platform, x + 32.0, y + 32.0, 24.0, if d.enabled { ACCENT } else { DIM });
+            let bad = !d.error.is_empty();
+            let tall = if bad || d.has_key { 134.0 } else { 114.0 };
+            let (x, bw) = (x - 18.0, bw + 36.0); // the rows stand free, in line with the title
+            mark(p, &d.platform, x + 32.0, y + 32.0, 24.0, if d.enabled { TEXT } else { DIM });
             p.cut(&d.name, x + 58.0, y + 32.0, 15.0, Semi, TEXT, 150.0);
-            self.pill(p, d, x + 66.0 + p.measure(&d.name, 15.0, Semi).min(150.0), y + 32.0);
+            let (c, state) = self.state_of(d);
+            let sx = x + 74.0 + p.measure(&d.name, 15.0, Semi).min(150.0);
+            p.dot(sx, y + 32.5, 3.5, c);
+            p.text(state, sx + 10.0, y + 32.0, 12.5, Regular, if bad { RED } else { MUTE });
             let rx = x + bw - 22.0;
             p.icon(TRASH, rx, y + 32.0, 17.0, if self.is_hot(&key("del")) { RED } else { MUTE }, false);
             let ask = self.tf("Remove {} and its saved stream key?", "Supprimer {} et sa clé de stream ?", &[&d.name]);
@@ -472,20 +401,20 @@ impl App {
             let f = text("key");
             self.field(p, &key("key"), if d.has_key { DOTS } else { self.t("Uses the stream key from OBS", "Utilise la clé de stream d'OBS") }, !d.has_key, String::new(), true,
                 r(x + 30.0 + fw, y + 60.0, fw, 36.0), Rc::new(move |a, s| if !s.trim().is_empty() { f(a, s) }));
-            let bad = !d.error.is_empty();
             let e = self.problem_text(&d.error);
-            p.cut(if bad { &e } else { self.t("Server URL", "URL du serveur") }, x + 18.0, y + 111.0, 11.5, Regular, if bad { RED } else { DIM }, fw);
-            p.text(self.t("Stream key", "Clé de stream"), x + 30.0 + fw, y + 111.0, 11.5, Regular, DIM);
+            if bad { p.cut(&e, x + 18.0, y + 114.0, 12.0, Regular, RED, if d.has_key { bw - 200.0 } else { bw - 36.0 }); }
             if d.has_key {
                 let cl = self.t("Use OBS key instead", "Utiliser la clé d'OBS");
-                let cw = p.measure(cl, 11.5, Semi);
-                p.right(cl, x + bw - 18.0, y + 111.0, 11.5, Semi, if self.is_hot(&key("clr")) { TEXT } else { ACCENT });
+                let cw = p.measure(cl, 12.0, Regular);
+                p.right(cl, x + bw - 18.0, y + 114.0, 12.0, Regular, if self.is_hot(&key("clr")) { TEXT } else { MUTE });
                 let f = text("key");
-                self.on(r(x + bw - 18.0 - cw, y + 101.0, cw, 20.0), key("clr"), move |a| f(a, String::new()));
+                self.on(r(x + bw - 18.0 - cw, y + 104.0, cw, 20.0), key("clr"), move |a| f(a, String::new()));
             }
-            y += 140.0;
+            y += tall + 6.0;
+            p.line(x + 18.0, y - 3.0, x + bw - 18.0, y - 3.0, RAISED);
         }
         self.snap.destinations = l;
+        y += 14.0;
         p.text(self.t("Add a platform", "Ajouter une plateforme"), x, y + 12.0, 13.0, Semi, MUTE);
         let names: Vec<_> = PLATFORMS.iter().map(|n| (*n, format!("+ {}", default_name(n)))).collect();
         y = self.choices(p, "add", &names, x, y + 28.0, |a, v| if a.change(&[("op", "add".into()), ("platform", v.into())]) { a.to_end = true; });
@@ -531,8 +460,8 @@ impl App {
         card(p, self.t("Color", "Couleur"), x, y, lw, 108.0);
         for (i, v) in ACCENTS.iter().copied().enumerate() {
             let (b, col, on, id) = (r(x + 14.0 + (i % 6) as f32 * 38.0, y + 32.0 + (i / 6) as f32 * 35.0, 28.0, 28.0), accent(v), c.accent == v, format!("ac{v}"));
-            p.round_box(b, 7.0, col, if on { WHITE } else if self.is_hot(&id) { ACCENT } else { col });
-            if on { p.round_box(r(b.x - 2.5, b.y - 2.5, 33.0, 33.0), 9.0, NONE, WHITE); }
+            p.dot(b.x + 14.0, b.y + 14.0, if on { 9.0 } else if self.is_hot(&id) { 12.5 } else { 11.0 }, col);
+            if on { p.round_box(r(b.x + 0.5, b.y + 0.5, 27.0, 27.0), 13.5, NONE, WHITE); }
             self.on(b, id, move |a| a.set("overlayAccent", v));
         }
         y += 118.0;
@@ -565,20 +494,20 @@ impl App {
 
         let sw = rw - 24.0;
         let sh = sw * 9.0 / 16.0;
-        p.round_box(r(rx, y, rw, sh + 92.0), 8.0, CARD, NONE);
-        p.text(self.t("Preview", "Aperçu"), rx + 14.0, y + 22.0, 12.5, Semi, SOFT);
+        p.round_box(r(rx, y, rw, sh + 92.0), 14.0, CARD, NONE);
+        p.text(self.t("Preview", "Aperçu"), rx + 14.0, y + 22.0, 12.5, Semi, MUTE);
         let mut tx = rx + rw - 12.0;
         for (v, en, fr) in [("delayed", "Delayed", "Différé"), ("adding", "Adding Delay", "Ajout"), ("live", "Live", "Direct")] {
             let (tab, on, id) = (self.t(en, fr), self.preview == v, format!("pv{v}"));
             let cw = p.measure(tab, 11.5, Semi) + 18.0;
             tx -= cw;
             let b = r(tx, y + 10.0, cw, 24.0);
-            if on { p.round_box(b, 6.0, SELECT, NONE); }
+            if on { p.round_box(b, 12.0, BUFFER, NONE); }
             p.centre(tab, tx + cw / 2.0, y + 22.0, 11.5, Semi, if on || self.is_hot(&id) { TEXT } else { MUTE });
             self.on(b, id, move |a| { a.preview = v; if !a.snap.preview.is_empty() { a.in_obs(v); } });
         }
         let s = r(rx + 12.0, y + 44.0, sw, sh);
-        p.round_box(s, 6.0, rgb(36, 41, 49), NONE);
+        p.round_box(s, 10.0, rgb(44, 47, 53), NONE);
         self.preview_overlay(p, s, size);
         let (idle, shown) = (self.snap.state == "offline", !self.snap.preview.is_empty());
         p.cut(if idle { self.t("Show in OBS without a stream", "Afficher dans OBS sans direct") } else { self.t("Show in OBS: off while streaming", "Afficher dans OBS : inactif en direct") },
@@ -613,7 +542,7 @@ impl App {
     fn deck(&mut self, p: &Painter, w: f32) {
         let mut y = self.header(p, "Stream Deck", self.t("One file adds VantixDelay buttons to your Stream Deck.", "Un seul fichier ajoute les boutons VantixDelay à votre Stream Deck."), w);
         let (x, bw) = column(w);
-        p.round_box(r(x, y, bw, 132.0), 8.0, CARD, NONE);
+        p.round_box(r(x, y, bw, 132.0), 14.0, CARD, NONE);
         p.logo(x + 16.0, y + 16.0, 44.0);
         p.text(self.t("Stream Deck plugin", "Plugin Stream Deck"), x + 74.0, y + 28.0, 16.0, Bold, TEXT);
         p.cut(self.t("Delay on/off, Set, Arm, GO, Add seconds, Back to live", "Délai on/off, Régler, Armer, GO, Ajouter, Direct"), x + 74.0, y + 50.0, 12.5, Regular, MUTE, bw - 290.0);
@@ -626,7 +555,7 @@ impl App {
             "failed" => (self.t("Could not save the file in Downloads.", "Impossible d'enregistrer le fichier dans Téléchargements."), RED),
             _ => (self.t("The on/off button shows your current delay. Download the file, open it, and Stream Deck installs it.", "Le bouton on/off affiche votre délai. Téléchargez le fichier, ouvrez-le et Stream Deck l'installe."), SOFT),
         };
-        p.line(x + 16.0, y + 78.0, x + bw - 16.0, y + 78.0, FIELD_LINE);
+        p.line(x + 16.0, y + 78.0, x + bw - 16.0, y + 78.0, RAISED);
         p.cut(s, x + 16.0, y + 105.0, 13.0, Regular, c, bw - 32.0);
         y += 150.0;
 
@@ -667,7 +596,7 @@ impl App {
             }));
             if twitch {
                 let b = r(x + full - gw, y, gw, 42.0);
-                p.round_box(b, 7.0, SELECT, if self.is_hot("getkey") { ACCENT } else { SELECT });
+                p.round_box(b, 12.0, if self.is_hot("getkey") { BUFFER } else { RAISED }, NONE);
                 p.centre(get, b.x + gw / 2.0, y + 21.0, 13.0, Semi, TEXT);
                 self.on(b, "getkey", |_| { win::open("https://dashboard.twitch.tv/settings/stream"); });
             }
@@ -733,6 +662,25 @@ impl App {
         y + 58.0
     }
 
+    /// One of a few values, side by side.
+    #[allow(clippy::too_many_arguments)]
+    fn pick(&mut self, p: &Painter, key: &'static str, label: &str, sub: &str, l: &[(&'static str, &str)], cur: &str, y: f32, w: f32) -> f32 {
+        let (x, bw) = column(w);
+        p.text(label, x, y + 11.0, 14.0, Semi, TEXT);
+        let wide: Vec<f32> = l.iter().map(|(_, n)| p.measure(n, 12.5, Semi) + 26.0).collect();
+        let mut bx = x + bw - 3.0 - wide.iter().sum::<f32>();
+        p.cut(sub, x, y + 31.0, 12.5, Regular, MUTE, bx - x - 20.0);
+        p.round_box(r(bx - 3.0, y + 3.0, x + bw - bx + 3.0, 34.0), 17.0, CARD, NONE);
+        for ((v, name), tw) in l.iter().zip(wide) {
+            let (v, on, id) = (*v, cur == *v, format!("{key}{v}"));
+            if on { p.round_box(r(bx, y + 6.0, tw, 28.0), 14.0, BUFFER, NONE); }
+            p.centre(name, bx + tw / 2.0, y + 20.0, 12.5, Semi, if on || self.is_hot(&id) { TEXT } else { MUTE });
+            self.on(r(bx, y + 3.0, tw, 34.0), id, move |a| a.set(key, v));
+            bx += tw;
+        }
+        y + 58.0
+    }
+
     fn update_row(&mut self, p: &Painter, y: f32, w: f32) -> f32 {
         let ((x, bw), (s, v)) = (column(w), self.updater.status());
         let sub = match s {
@@ -757,6 +705,8 @@ impl App {
         let mut y = self.header(p, self.t("Settings", "Paramètres"), self.t("Changes are saved right away.", "Les modifications sont enregistrées immédiatement."), w);
         let restart = self.t("Applies after VantixDelay restarts.", "S'applique après redémarrage de VantixDelay.");
         let c = self.snap.cfg.clone();
+        y = self.pick(p, "lang", self.t("Language", "Langue"), "English, Français, Polski", &[("en", "EN"), ("fr", "FR"), ("pl", "PL")], &c.lang, y, w);
+        y = self.pick(p, "mode", self.t("Buffer", "Tampon"), self.t("Instant always keeps the last seconds ready. Overlay starts when you ask.", "Instant garde les dernières secondes prêtes. Overlay démarre à la demande."), &[("instant", self.t("Instant", "Instant")), ("overlay", "Overlay")], &c.mode, y, w);
         y = self.number(p, "streamLag", self.t("Your normal stream lag, in seconds", "Votre latence habituelle, en secondes"), self.t("How far behind viewers are with no delay (0 to 60). The delay you pick then includes it.", "Le retard des spectateurs sans délai (0 à 60). Le délai choisi l'inclut alors."), c.stream_lag, y, w);
         y = self.number(p, "bufferSeconds", self.t("Instant buffer, in seconds", "Tampon instantané, en secondes"), self.t("The longest delay you can switch on without waiting (5 to 600).", "Le délai maximal disponible sans attente (5 à 600)."), c.buffer_seconds, y, w);
         y = self.hotkeys(p, y, w);
