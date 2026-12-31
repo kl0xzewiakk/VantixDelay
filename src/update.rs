@@ -8,6 +8,8 @@ use std::fs;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 
+use std::path::PathBuf;
+
 const API: &str = "https://api.github.com/repos/kl0xzewiakk/VantixDelay/releases/latest";
 const FILES: [&str; 2] = ["VantixDelay.exe", "vdelay.exe"];
 const PERIOD: i64 = 6 * 3600 * 1000;
@@ -44,14 +46,14 @@ impl Updater {
         let test = paths::env("UPDATE_URL").filter(|u| u.starts_with("http://127.0.0.1:"));
         let (first, retry, grace) = if test.is_some() { (3000, 1000, 2000) } else { (10000, 60000, 60000) };
         Arc::new(Updater {
-            engine, hooks, api: test.unwrap_or(API.into()), first, retry, grace, due: NEVER.into(), wake: Event::new(false),
+            engine, hooks, api: test.unwrap_or_else(|| crate::plugin().map_or(API, |p| p.releases).into()), first, retry, grace, due: NEVER.into(), wake: Event::new(false),
             asked: false.into(), wanted: false.into(), shown: Mutex::new(("", String::new())),
         })
     }
 
     pub fn start(self: &Arc<Self>) {
         // One still closing is removed next time.
-        for (f, _) in paths::targets() { let _ = fs::remove_file(paths::dir().join(format!("{f}.old"))); }
+        for (f, _) in targets() { let _ = fs::remove_file(old(&f)); }
         self.due.store(now() + self.first, SeqCst);
         let u = self.clone();
         spawn("update", move || {
@@ -79,7 +81,7 @@ impl Updater {
     /// A stream is never interrupted: the update waits until it is over.
     pub fn check_now(&self) {
         let s = self.status().0;
-        if s == "checking" || s == "installing" { return; }
+        if ["checking", "installing", "restart"].contains(&s) { return; }
         if s == "available" { self.wanted.store(true, SeqCst); }
         self.asked.store(true, SeqCst);
         self.say(if self.wanted.load(SeqCst) { "installing" } else { "checking" });
@@ -122,6 +124,11 @@ impl Updater {
         if (wanted() || (self.hooks.ready)()) && self.engine.hold_for_update(if asked { 0 } else { self.grace }) {
             self.say("installing");
             if let Err(e) = put_in_place() { self.engine.release_hold(); return Err(e); }
+            if crate::plugin().is_some() { // OBS keeps running with the version it has loaded
+                self.engine.release_hold();
+                self.say("restart");
+                return Ok(None);
+            }
             (self.hooks.restart)();
             return Ok(None);
         }
@@ -133,11 +140,11 @@ impl Updater {
     fn newest(&self) -> R<Option<Release>> {
         let rel = parse_object(&String::from_utf8_lossy(&win::download(&self.api, 1 << 20)?))?;
         let Some(v) = parse_version(rel.str("tag_name", "").trim_start_matches('v')) else { return Ok(None) };
-        if v <= parse_version(crate::VERSION).unwrap_or_default() { return Ok(None); }
+        if v <= parse_version(crate::version()).unwrap_or_default() { return Ok(None); }
         let version = format!("{}.{}.{}", v[0], v[1], v[2]);
         let Some(Value::List(l)) = rel.get("assets") else { return Ok(None) };
         Ok(l.iter().find_map(|a| match a {
-            Value::Obj(a) if a.str("name", "") == format!("VantixDelay-{version}-win64.zip") =>
+            Value::Obj(a) if a.str("name", "") == format!("{}-{version}-win64.zip", crate::plugin().map_or("VantixDelay", |p| p.zip)) =>
                 Some(Release { version: version.clone(), url: a.str("browser_download_url", "").into(), digest: a.str("digest", "").into() }),
             _ => None,
         }))
@@ -150,9 +157,9 @@ impl Updater {
         let hash: String = win::sha256(&z).iter().map(|b| format!("{b:02x}")).collect();
         if !format!("sha256:{hash}").eq_ignore_ascii_case(&r.digest) { return Err("Checksum mismatch".into()); }
         fs::create_dir_all(staging()).map_err(|e| e.to_string())?;
-        for f in FILES {
+        for f in crate::plugin().map_or(FILES.to_vec(), |p| p.files.iter().map(|f| f.0).collect()) {
             let d = zip::read(&z, f, 50 << 20).ok_or(format!("{f} is missing from the release"))?;
-            let to = staging().join(f);
+            let to = staged_file(f);
             fs::write(&to, d).map_err(|e| e.to_string())?;
             // A release whose files carry another version would update itself forever.
             if win::file_version(&to) != parse_version(&r.version) { return Err("The release contains the wrong version".into()); }
@@ -161,18 +168,25 @@ impl Updater {
     }
 }
 
-fn staging() -> std::path::PathBuf { paths::home().join("update") }
+fn staging() -> PathBuf { paths::home().join("update") }
+fn staged_file(f: &str) -> PathBuf { staging().join(f.rsplit('/').next().unwrap_or(f)) }
+fn old(f: &std::path::Path) -> PathBuf { let mut o = f.as_os_str().to_owned(); o.push(".old"); o.into() }
+/// The files an update replaces, each with its name in the release.
+fn targets() -> Vec<(PathBuf, &'static str)> {
+    if let Some(p) = crate::plugin() { return p.files.iter().map(|(from, to)| (to.clone(), *from)).collect(); }
+    paths::targets().into_iter().map(|(f, from)| (paths::dir().join(f), from)).collect()
+}
 
 /// Windows lets a running exe be renamed but not overwritten. Puts everything back if any step fails.
 fn put_in_place() -> R<()> {
     let mut done = Vec::new();
     let mut all = || -> std::io::Result<()> {
-        for (f, from) in paths::targets() {
-            let (cur, old) = (paths::dir().join(f), paths::dir().join(format!("{f}.old")));
+        for (cur, from) in targets() {
+            let old = old(&cur);
             if old.exists() { fs::remove_file(&old)?; }
             if cur.exists() { fs::rename(&cur, &old)?; }
             done.push((cur.clone(), old));
-            fs::copy(staging().join(from), cur)?;
+            fs::copy(staged_file(from), cur)?;
         }
         Ok(())
     };

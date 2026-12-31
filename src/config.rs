@@ -10,6 +10,8 @@ pub const THEMES: &[&str] = &["clean", "light", "outline", "dark", "dark-glass",
 pub const SIZES: &[&str] = &["s", "m", "l", "xl"];
 pub const ACCENTS: &[&str] = &["red", "orange", "yellow", "lime", "green", "teal", "cyan", "blue", "indigo", "violet", "pink", "white"];
 pub const POSITIONS: &[&str] = &["top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"];
+/// The platform that is set in OBS itself. Only the plugin has it; it is never saved here.
+pub const MAIN: &str = "obs";
 // Never change this text: saved stream keys could no longer be read.
 const ENTROPY: &[u8] = b"LightDelay.StreamKey.v1";
 
@@ -45,6 +47,8 @@ pub struct Config {
     pub icon_match: bool,
     pub live_green: bool,
     pub destinations: Vec<Destination>,
+    /// Set aside while OBS itself streams there, see Engine::set_main.
+    pub aside: Vec<Destination>,
 }
 
 impl Default for Config {
@@ -53,7 +57,7 @@ impl Default for Config {
             rtmp_port: 1935, http_port: 7788, mode: "instant".into(), buffer_seconds: 60, last_delay: 30, stream_lag: 0, lang: "en".into(),
             close_to_tray: false, hotkeys: false, auto_update: true, theme: "clean".into(), position: "top-right".into(), size: "m".into(), accent: "violet".into(),
             radius: 100, opacity: 80, show_live: true, popup: true, badge: true, icon: true, motion: true, icon_minimal: true, icon_match: false, live_green: false,
-            destinations: Vec::new(),
+            destinations: Vec::new(), aside: Vec::new(),
         }
     }
 }
@@ -174,7 +178,7 @@ impl Config {
 
     pub fn save(&self) -> Result<(), String> {
         let mut list = Vec::new();
-        for x in &self.destinations {
+        for x in self.destinations.iter().chain(&self.aside).filter(|x| x.id != MAIN) {
             let key = if x.key.is_empty() { String::new() } else { base64(&win::protect(x.key.as_bytes(), ENTROPY).ok_or("Windows could not encrypt the stream key.")?) };
             list.push(Obj::new().with("id", &x.id[..]).with("platform", &x.platform[..]).with("name", &x.name[..]).with("url", &x.url[..])
                 .with("keyProtected", key).with("enabled", x.enabled).with("delayed", x.delayed).into());
@@ -208,6 +212,7 @@ impl Config {
     pub fn apply(&mut self, d: &Obj) -> Result<(), String> {
         let need = |c: &Config| {
             let id = d.str("id", "");
+            if id.eq_ignore_ascii_case(MAIN) { return Err("This platform is set in OBS.".to_string()); }
             c.destinations.iter().position(|x| x.id.to_lowercase() == id.to_lowercase()).ok_or_else(|| format!("No destination called '{id}'."))
         };
         match d.str("op", "") {

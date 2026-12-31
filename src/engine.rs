@@ -1,6 +1,6 @@
 //! Takes the stream from OBS, keeps the last seconds of it and runs one output per destination.
 use crate::buffer::MediaBuffer;
-use crate::config::{Config, MAX_DELAY};
+use crate::config::{Config, Destination, MAIN, MAX_DELAY};
 use crate::json::{Obj, Value};
 use crate::output::Output;
 use crate::rtmp::{amf, Buf, Conn, Link, Msg};
@@ -124,7 +124,7 @@ impl Snapshot {
         let c = &self.cfg;
         let dests = self.destinations.iter().map(|x| Obj::new().with("id", &x.id[..]).with("name", &x.name[..]).with("platform", &x.platform[..]).with("url", &x.url[..])
             .with("hasKey", x.has_key).with("enabled", x.enabled).with("delayed", x.delayed).with("state", x.state).with("current", x.current).with("error", &x.error[..]).into()).collect::<Vec<Value>>();
-        Obj::new().with("app", "VantixDelay").with("version", crate::VERSION)
+        Obj::new().with("app", if crate::plugin().is_some() { "VantixDelay OBS" } else { "VantixDelay" }).with("version", crate::version())
             .with("state", self.state).with("mode", &c.mode[..]).with("error", &self.error[..]).with("streaming", self.streaming).with("vodTrack", self.vod_track).with("keyframeGap", self.keyframe_gap)
             .with("bitrate", self.bitrate).with("bitrateLimit", self.bitrate_limit)
             .with("target", self.target).with("current", self.current).with("remaining", self.remaining)
@@ -159,7 +159,12 @@ impl Engine {
         let port = lock(&self.gate).cfg.rtmp_port;
         // Loopback only: nothing on the network can publish to or read from VantixDelay.
         match win::listen(port as u16, 4) {
-            Ok(l) => { let e = self.clone(); spawn("rtmp", move || e.accept(l)); Ok(()) }
+            Ok(l) => {
+                // Port 0 means any free one.
+                if let (0, Ok(a)) = (port, l.local_addr()) { lock(&self.gate).cfg.rtmp_port = a.port() as i32; }
+                let e = self.clone(); spawn("rtmp", move || e.accept(l));
+                Ok(())
+            }
             Err(_) => {
                 let m = format!("Port {port} is already used by another program. Close it or change the RTMP port in Settings.");
                 lock(&self.gate).listen_error = m.clone();
@@ -413,6 +418,26 @@ impl Engine {
         self.raise_changed();
         Ok(())
     }
+
+    /// The platform chosen in OBS, for the plugin. A saved platform with the same key would send the stream there twice.
+    pub fn set_main(self: &Arc<Self>, main: Option<Destination>) {
+        {
+            let mut g = lock(&self.gate);
+            let c = &mut g.cfg;
+            c.destinations.append(&mut c.aside);
+            c.destinations.retain(|x| x.id != MAIN);
+            if let Some(m) = main {
+                let same = |x: &Destination| if x.key.is_empty() { x.platform == m.platform && m.platform != "custom" } else { x.key == m.key };
+                (c.aside, c.destinations) = std::mem::take(&mut c.destinations).into_iter().partition(same);
+                c.destinations.insert(0, m);
+            }
+            self.sync(&mut g);
+        }
+        self.raise_changed();
+    }
+
+    /// A problem to show until the next one, or "" for none.
+    pub fn set_notice(&self, s: &str) { lock(&self.gate).listen_error = s.into(); self.raise_changed(); }
 
     /// Makes the running outputs match the configured destinations.
     fn sync(self: &Arc<Self>, g: &mut Inner) {

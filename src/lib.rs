@@ -28,6 +28,26 @@ pub const OLD_LOCAL_KEY: &str = "lightdelay-local-key";
 pub const DESIGNER: &str = "https://www.vantixfps.pl";
 pub const REPO: &str = "https://github.com/kl0xzewiakk/VantixDelay";
 
+/// Set when this library runs inside OBS as a plugin instead of as the app.
+pub struct Plugin {
+    pub version: &'static str,
+    pub repo: &'static str,
+    /// Where its releases are listed, and how their zip files start.
+    pub releases: &'static str,
+    pub zip: &'static str,
+    /// Name in the zip, and where that file belongs.
+    pub files: Vec<(&'static str, std::path::PathBuf)>,
+    pub home: std::path::PathBuf,
+    /// Puts the overlay into the scene that is open in OBS.
+    pub add_overlay: fn() -> Result<(), String>,
+}
+static PLUGIN: OnceLock<Plugin> = OnceLock::new();
+/// Call this once, before anything else here.
+pub fn embed(p: Plugin) { let _ = PLUGIN.set(p); }
+pub fn plugin() -> Option<&'static Plugin> { PLUGIN.get() }
+pub fn version() -> &'static str { plugin().map_or(VERSION, |p| p.version) }
+pub fn repo() -> &'static str { plugin().map_or(REPO, |p| p.repo) }
+
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 

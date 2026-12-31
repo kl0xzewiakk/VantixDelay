@@ -5,13 +5,13 @@ use crate::gdi::*;
 use crate::json::{Obj, Value};
 use crate::update::{Hooks, Updater};
 use crate::win::{self, wide};
-use crate::{cli, deck, http, now, paths, VERSION};
+use crate::{cli, deck, http, now, paths, version};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::SeqCst};
 use std::sync::Arc;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
@@ -53,7 +53,15 @@ struct Roll { old: Option<String>, text: String, at: i64, up: bool }
 struct Canvas { dc: HDC, bmp: HBITMAP, old: HGDIOBJ, w: i32, h: i32 }
 impl Drop for Canvas { fn drop(&mut self) { unsafe { SelectObject(self.dc, self.old); DeleteObject(self.bmp); DeleteDC(self.dc); } } }
 
+/// The app's own window, the panel inside OBS, or the settings that panel opens.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kind { Window, Dock, Panel }
+
+static DOCK: AtomicIsize = AtomicIsize::new(0);
+static PANEL: AtomicIsize = AtomicIsize::new(0);
+
 pub struct App {
+    pub kind: Kind,
     hwnd: HWND,
     pub engine: Arc<Engine>,
     pub updater: Arc<Updater>,
@@ -158,29 +166,7 @@ unsafe fn run(cfg: Config, tray: bool, updated: bool) -> i32 {
     TASKBAR.set(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()));
     let h = CreateWindowExW(0, class.as_ptr(), class.as_ptr(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 1060, 804, null_mut(), null_mut(), inst, null());
     if h.is_null() { return 1; }
-    let (on, col) = (1i32, 0x110F0Ei32);
-    DwmSetWindowAttribute(h, 20, &on as *const i32 as _, 4); // dark title bar
-    DwmSetWindowAttribute(h, 35, &col as *const i32 as _, 4); // matching caption colour (Windows 11)
-    // The title bar stays empty: the logo is right below it. The taskbar still shows the name.
-    let plain = WTA_OPTIONS { dwFlags: WTNCA_NODRAWCAPTION | WTNCA_NODRAWICON, dwMask: WTNCA_NODRAWCAPTION | WTNCA_NODRAWICON };
-    SetWindowThemeAttribute(h, WTA_NONCLIENT, &plain as *const WTA_OPTIONS as _, size_of::<WTA_OPTIONS>() as u32);
-
-    let mut mi: MONITORINFO = zeroed();
-    mi.cbSize = size_of::<MONITORINFO>() as u32;
-    GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi);
-    let wa = mi.rcWork;
-    let (ww, wh) = (wa.right - wa.left, wa.bottom - wa.top);
-    // Shrink the whole layout on small screens so nothing is cut off.
-    let scale = (GetDpiForWindow(h) as f32 / 96.0).min((ww - 40) as f32 / 1060.0).min((wh - 60) as f32 / 804.0);
-    let outer = |w: f32, t: f32| {
-        let mut r = RECT { left: 0, top: 0, right: (w * scale) as i32, bottom: (t * scale) as i32 };
-        AdjustWindowRectExForDpi(&mut r, WS_OVERLAPPEDWINDOW, 0, 0, GetDpiForWindow(h));
-        (r.right - r.left, r.bottom - r.top)
-    };
-    let (w, t) = outer(1060.0, 804.0);
-    SMALLEST.set(outer(960.0, 740.0));
-    SetWindowPos(h, null_mut(), wa.left + (ww - w) / 2, wa.top + (wh - t) / 2, w, t, SWP_NOZORDER | SWP_NOACTIVATE);
-
+    let scale = dress(h, (1060.0, 804.0), (960.0, 740.0));
     let id = h as isize;
     let (in_use, queued) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
     let engine = Engine::new(cfg);
@@ -195,19 +181,46 @@ unsafe fn run(cfg: Config, tray: bool, updated: bool) -> i32 {
     });
     let _ = engine.start(); // the dashboard shows why when this fails
     let http_error = http::start(engine.clone(), Box::new(move || post(id, REVEAL, 0, 0)), Box::new(move || post(id, QUIT, 0, 0))).err().unwrap_or_default();
-    let mut app = App {
-        hwnd: h, snap: engine.snap(), engine, updater, http_error, hits: Vec::new(), drag: None, drag_id: String::new(), page: "dashboard", hot: String::new(),
-        toast: String::new(), toast_until: 0, scale, scroll: 0.0, bottom: 0.0, to_end: false, editor: None, quitting: false, by_user: false, hotkeys_on: false, hotkey_failed: false,
-        in_use, queued, canvas: None, moving_until: 0, frame_on: false, tick_on: false, tray_on: false, leaving: false,
-        glides: HashMap::new(), rolls: HashMap::new(), number_before: 0, go_before: "on", span: 60, preview: "live", plugin: "",
-    };
+    let mut app = App::new(Kind::Window, h, engine, updater, scale);
+    (app.http_error, app.in_use, app.queued) = (http_error, in_use, queued);
     app.apply_hotkeys();
     app.updater.start();
     if tray { app.tray(true); }
-    if updated { let s = format!("{}{VERSION}", app.t("Updated to version ", "Mis à jour vers la version ")); app.say(&s); }
+    if updated { let s = format!("{}{}", app.t("Updated to version ", "Mis à jour vers la version "), version()); app.say(&s); }
     APP.with(|a| *a.borrow_mut() = Some(app));
     if !tray { ShowWindow(h, SW_SHOWDEFAULT); UpdateWindow(h); post(id, REFRESH, 0, 0); }
+    pump(id);
+    0
+}
 
+/// Dark frame, size and place. Returns the scale of the content.
+unsafe fn dress(h: HWND, size: (f32, f32), least: (f32, f32)) -> f32 {
+    let (on, col) = (1i32, 0x110F0Ei32);
+    DwmSetWindowAttribute(h, 20, &on as *const i32 as _, 4); // dark title bar
+    DwmSetWindowAttribute(h, 35, &col as *const i32 as _, 4); // matching caption colour (Windows 11)
+    // The title bar stays empty: the logo is right below it. The taskbar still shows the name.
+    let plain = WTA_OPTIONS { dwFlags: WTNCA_NODRAWCAPTION | WTNCA_NODRAWICON, dwMask: WTNCA_NODRAWCAPTION | WTNCA_NODRAWICON };
+    SetWindowThemeAttribute(h, WTA_NONCLIENT, &plain as *const WTA_OPTIONS as _, size_of::<WTA_OPTIONS>() as u32);
+
+    let mut mi: MONITORINFO = zeroed();
+    mi.cbSize = size_of::<MONITORINFO>() as u32;
+    GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi);
+    let wa = mi.rcWork;
+    let (ww, wh) = (wa.right - wa.left, wa.bottom - wa.top);
+    // Shrink the whole layout on small screens so nothing is cut off.
+    let scale = (GetDpiForWindow(h) as f32 / 96.0).min((ww - 40) as f32 / size.0).min((wh - 60) as f32 / size.1);
+    let outer = |w: f32, t: f32| {
+        let mut r = RECT { left: 0, top: 0, right: (w * scale) as i32, bottom: (t * scale) as i32 };
+        AdjustWindowRectExForDpi(&mut r, WS_OVERLAPPEDWINDOW, 0, 0, GetDpiForWindow(h));
+        (r.right - r.left, r.bottom - r.top)
+    };
+    let (w, t) = outer(size.0, size.1);
+    SMALLEST.set(outer(least.0, least.1));
+    SetWindowPos(h, null_mut(), wa.left + (ww - w) / 2, wa.top + (wh - t) / 2, w, t, SWP_NOZORDER | SWP_NOACTIVATE);
+    scale
+}
+
+unsafe fn pump(id: isize) {
     let mut m: MSG = zeroed();
     while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
         if m.message == WM_KEYDOWN && !EDIT.get().is_null() && m.hwnd == EDIT.get() {
@@ -218,7 +231,66 @@ unsafe fn run(cfg: Config, tray: bool, updated: bool) -> i32 {
         TranslateMessage(&m);
         DispatchMessageW(&m);
     }
-    0
+}
+
+/// Makes a window of the given class. The one from run() above has the icon of the program.
+unsafe fn plain_window(class: &str, title: &str, style: u32, w: i32, h: i32) -> HWND {
+    let (inst, class) = (GetModuleHandleW(null()), wide(class));
+    let mut c: WNDCLASSEXW = zeroed();
+    (c.cbSize, c.hInstance, c.lpszClassName) = (size_of::<WNDCLASSEXW>() as u32, inst, class.as_ptr());
+    c.lpfnWndProc = Some(wndproc);
+    RegisterClassExW(&c);
+    FIELD.set(CreateSolidBrush(bgr(theme::FIELD)));
+    CreateWindowExW(0, class.as_ptr(), wide(title).as_ptr(), style | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, w, h, null_mut(), null_mut(), inst, null())
+}
+
+/// Tells the windows inside OBS that something changed.
+pub fn notify() { for w in [&DOCK, &PANEL] { let h = w.load(SeqCst); if h != 0 { post(h, REFRESH, 0, 0); } } }
+
+/// The panel for OBS. It belongs to the calling thread, which has to be the one that runs the OBS window.
+pub fn dock(engine: Arc<Engine>, updater: Arc<Updater>, http_error: String) -> isize {
+    startup();
+    unsafe {
+        let h = plain_window("VantixDelayDock", "", WS_POPUP, 300, 460);
+        if h.is_null() { return 0; }
+        let mut app = App::new(Kind::Dock, h, engine, updater, GetDpiForWindow(h) as f32 / 96.0);
+        app.http_error = http_error;
+        APP.with(|a| *a.borrow_mut() = Some(app));
+        DOCK.store(h as isize, SeqCst);
+        h as isize
+    }
+}
+
+/// The settings window, on a thread of its own. Only one at a time.
+fn open_panel(engine: Arc<Engine>, updater: Arc<Updater>, page: &'static str) {
+    static OPENING: AtomicBool = AtomicBool::new(false);
+    if PANEL.load(SeqCst) != 0 { return post(PANEL.load(SeqCst), REVEAL, 0, 0); }
+    if OPENING.swap(true, SeqCst) { return; }
+    let made = std::thread::Builder::new().name("panel".into()).spawn(move || unsafe {
+        let h = plain_window("VantixDelayPanel", "VantixDelay", WS_OVERLAPPEDWINDOW, 960, 740);
+        if !h.is_null() {
+            let scale = dress(h, (960.0, 740.0), (900.0, 560.0));
+            let mut app = App::new(Kind::Panel, h, engine, updater, scale);
+            app.page = page;
+            APP.with(|a| *a.borrow_mut() = Some(app));
+            PANEL.store(h as isize, SeqCst);
+            post(h as isize, REVEAL, 0, 0);
+        }
+        OPENING.store(false, SeqCst);
+        if !h.is_null() { pump(h as isize); }
+        PANEL.store(0, SeqCst);
+        APP.with(|a| *a.borrow_mut() = None);
+    });
+    if made.is_err() { OPENING.store(false, SeqCst); }
+}
+
+/// Enter and Escape in a text box. In OBS the messages do not pass through pump().
+unsafe extern "system" fn edit_keys(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+    match m {
+        WM_KEYDOWN if w == VK_RETURN as usize || w == VK_ESCAPE as usize => { post(GetParent(h) as isize, END_EDIT, (w == VK_RETURN as usize) as usize, h as isize); 0 }
+        WM_CHAR if w == 13 || w == 27 => 0, // or Windows beeps
+        _ => DefSubclassProc(h, m, w, l),
+    }
 }
 
 /// Runs with the app, unless it is already in use further up the stack.
@@ -231,7 +303,7 @@ unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         WM_CTLCOLOREDIT => { SetTextColor(w as HDC, bgr(theme::TEXT)); SetBkColor(w as HDC, bgr(theme::FIELD)); return FIELD.get() as LRESULT; }
         WM_COMMAND => { if w >> 16 & 0xFFFF == EN_KILLFOCUS as usize { post(h as isize, END_EDIT, 1, l); } return 0; }
         WM_SETCURSOR if l & 0xFFFF == HTCLIENT as isize && w as HWND == h => { SetCursor(LoadCursorW(null_mut(), if POINTER.get() { IDC_HAND } else { IDC_ARROW })); return 1; }
-        WM_DESTROY => { with(|a| a.tray(false)); PostQuitMessage(0); return 0; }
+        WM_DESTROY => { if with(|a| { a.tray(false); a.kind }) != Some(Kind::Dock) && h as isize != DOCK.load(SeqCst) { PostQuitMessage(0); } return 0; }
         _ => {}
     }
     let r = with(|a| a.message(m, w, l)).flatten();
@@ -279,6 +351,17 @@ impl Later {
 }
 
 impl App {
+    fn new(kind: Kind, hwnd: HWND, engine: Arc<Engine>, updater: Arc<Updater>, scale: f32) -> App {
+        App {
+            kind, hwnd, snap: engine.snap(), engine, updater, http_error: String::new(), hits: Vec::new(), drag: None, drag_id: String::new(), page: "dashboard", hot: String::new(),
+            toast: String::new(), toast_until: 0, scale, scroll: 0.0, bottom: 0.0, to_end: false, editor: None, quitting: false, by_user: false, hotkeys_on: false, hotkey_failed: false,
+            in_use: Arc::default(), queued: Arc::default(), canvas: None, moving_until: 0, frame_on: false, tick_on: false, tray_on: false, leaving: false,
+            glides: HashMap::new(), rolls: HashMap::new(), number_before: 0, go_before: "on", span: 60, preview: "live", plugin: "",
+        }
+    }
+    /// The settings, opened from the panel in OBS.
+    pub fn open_panel(&self, page: &'static str) { open_panel(self.engine.clone(), self.updater.clone(), page); }
+
     pub fn t<'a>(&self, en: &'a str, fr: &'a str) -> &'a str { match &self.snap.cfg.lang[..] { "fr" => fr, "pl" => crate::polish::text(en).unwrap_or(en), _ => en } }
     /// The same for a text with values: each `{}` stands for the next one.
     pub fn tf(&self, en: &str, fr: &str, values: &[&dyn std::fmt::Display]) -> String {
@@ -286,12 +369,15 @@ impl App {
         crate::polish::fill(self.t(en, fr), &v.iter().map(|x| &x[..]).collect::<Vec<_>>())
     }
     /// An error message from the engine.
-    pub fn problem_text(&self, s: &str) -> String { if self.snap.cfg.lang == "pl" { crate::polish::error(s) } else { None }.unwrap_or_else(|| s.into()) }
+    pub fn problem_text(&self, s: &str) -> String {
+        let s = if self.kind != Kind::Window && s.starts_with("No stream key.") { "No stream key. Paste it in the settings, under Multi-stream." } else { s };
+        if self.snap.cfg.lang == "pl" { crate::polish::error(s) } else { None }.unwrap_or_else(|| s.into())
+    }
     pub fn later(&self, l: Later) { LATER.with(|q| q.borrow_mut().push(l)); }
     /// The user wants to quit. That would end a stream, so ask first.
     fn leave(&self) -> Later { if self.engine.snap().state == "offline" { Later::Quit } else { Later::Ask } }
     pub fn invalidate(&self) { unsafe { InvalidateRect(self.hwnd, null(), 0); } }
-    fn showing(&self) -> bool { unsafe { IsWindowVisible(self.hwnd) != 0 && IsIconic(self.hwnd) == 0 } }
+    fn showing(&self) -> bool { unsafe { IsWindowVisible(self.hwnd) != 0 && IsIconic(GetAncestor(self.hwnd, GA_ROOT)) == 0 } }
 
     /// The size of the content in design units.
     fn size(&self) -> (f32, f32) {
@@ -339,6 +425,7 @@ impl App {
             WM_SIZE => {
                 self.end_edit(true);
                 if w == SIZE_MINIMIZED as usize { self.canvas = None; }
+                if self.kind == Kind::Dock { self.scale = GetDpiForWindow(self.hwnd).max(96) as f32 / 96.0; } // OBS may have moved to another monitor
                 self.update_timer();
                 self.invalidate();
             }
@@ -360,7 +447,7 @@ impl App {
             WM_CLOSE => {
                 let user = std::mem::take(&mut self.by_user);
                 self.end_edit(false);
-                let l = if !user || self.quitting { Later::Quit } else if self.snap.cfg.close_to_tray { Later::Hide } else { self.leave() };
+                let l = if !user || self.quitting || self.kind == Kind::Panel { Later::Quit } else if self.snap.cfg.close_to_tray { Later::Hide } else { self.leave() };
                 self.later(l);
             }
             REFRESH => { self.queued.store(false, SeqCst); self.refresh(); }
@@ -379,6 +466,8 @@ impl App {
     unsafe fn paint_window(&mut self) {
         let mut ps: PAINTSTRUCT = zeroed();
         let dc = BeginPaint(self.hwnd, &mut ps);
+        // Nothing tells a panel in OBS that it can be seen again, except that it has to paint.
+        if self.kind == Kind::Dock && !self.tick_on { self.snap = self.engine.snap(); self.update_timer(); }
         let mut rc: RECT = zeroed();
         GetClientRect(self.hwnd, &mut rc);
         let c = ps.rcPaint;
@@ -428,8 +517,8 @@ impl App {
         let before = seen(&self.snap);
         self.snap = self.engine.snap();
         if !self.toast.is_empty() && now() > self.toast_until { self.toast.clear(); self.invalidate(); }
-        else if self.snap.state == "buffering" || self.page == "settings" || self.page == "dashboard" && before != seen(&self.snap) { self.invalidate(); }
-        else {
+        else if self.snap.state == "buffering" || self.page == "settings" || self.kind == Kind::Dock && !self.toast.is_empty() || self.page == "dashboard" && before != seen(&self.snap) { self.invalidate(); }
+        else if self.kind != Kind::Dock {
             let ((w, h), k) = (self.size(), self.scale);
             unsafe { InvalidateRect(self.hwnd, &RECT { left: 0, top: ((h - BAR) * k) as i32, right: (w * k).ceil() as i32, bottom: (h * k).ceil() as i32 }, 0); }
         }
@@ -526,6 +615,7 @@ impl App {
                 self.hwnd, null_mut(), GetModuleHandleW(null()), null());
             if e.is_null() { DeleteObject(font); return; }
             SendMessageW(e, WM_SETFONT, font as usize, 1);
+            SetWindowSubclass(e, Some(edit_keys), 1, 0);
             self.editor = Some((e, font, done));
             EDIT.set(e);
             SetFocus(e);
@@ -553,6 +643,7 @@ impl App {
     fn frame(&mut self) {
         if now() > self.moving_until || !self.showing() { self.frame_on = false; unsafe { KillTimer(self.hwnd, FRAME); } }
         if !self.showing() { return; }
+        if self.kind == Kind::Dock { return self.invalidate(); }
         // Everything between the two bars.
         let ((w, h), k) = (self.size(), self.scale);
         unsafe { InvalidateRect(self.hwnd, &RECT { left: 0, top: (TOP * k) as i32, right: (w * k).ceil() as i32, bottom: ((h - BAR) * k) as i32 }, 0); }

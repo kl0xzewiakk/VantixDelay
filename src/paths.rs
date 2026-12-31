@@ -7,8 +7,10 @@ pub fn env(name: &str) -> Option<String> {
 
 pub fn app_data() -> PathBuf { PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()) }
 
-/// Settings: test override, else %APPDATA%\VantixDelay, or the folder from before when only that exists.
-pub fn home() -> PathBuf {
+pub fn home() -> PathBuf { crate::plugin().map_or_else(app_home, |p| p.home.clone()) }
+
+/// Settings of the app: test override, else %APPDATA%\VantixDelay, or the folder from before when only that exists.
+pub fn app_home() -> PathBuf {
     if let Some(h) = env("HOME") { return h.into(); }
     let (now, before) = (app_data().join("VantixDelay"), app_data().join("LightDelay"));
     if !now.join("config.json").exists() && before.join("config.json").exists() { before } else { now }
