@@ -13,21 +13,28 @@ pub const WHITE: Color = 0xFFFF_FFFF;
 
 pub mod theme {
     use super::Color;
-    pub const SIDEBAR: Color = 0xFF040406;
-    pub const MAIN: Color = 0xFF020207;
-    pub const LINE: Color = 0xFF17161D;
-    pub const FIELD: Color = 0xFF07060C;
-    pub const FIELD_LINE: Color = 0xFF211F2A;
-    pub const TEXT: Color = 0xFFECE9F7;
-    pub const SOFT: Color = 0xFFC5C1D2;
-    pub const MUTE: Color = 0xFF8B8798;
-    pub const DIM: Color = 0xFF5D5969;
-    pub const PURPLE: Color = 0xFF5E3ED3;
-    pub const ACCENT: Color = 0xFFAE9FF9;
-    pub const SELECT: Color = 0xFF3B326A;
-    pub const GREEN: Color = 0xFF5FD6A0;
-    pub const RED: Color = 0xFFF08A8A;
-    pub const AMBER: Color = 0xFFF0C070;
+    pub const BARS: Color = 0xFF0C0E12;
+    pub const MAIN: Color = 0xFF12151A;
+    pub const CARD: Color = 0xFF1B1F26;
+    pub const RAISED: Color = 0xFF2A303A;
+    pub const LINE: Color = 0xFF252A33;
+    pub const FIELD: Color = 0xFF0E1115;
+    pub const FIELD_LINE: Color = 0xFF343B46;
+    pub const TEXT: Color = 0xFFF2F4F7;
+    pub const SOFT: Color = 0xFFCDD2DA;
+    pub const MUTE: Color = 0xFF9AA3B0;
+    pub const DIM: Color = 0xFF7C8695;
+    /// Delay: buttons and everything that is switched on.
+    pub const BLUE: Color = 0xFF4A63F0;
+    pub const BLUE_HOT: Color = 0xFF6078FA;
+    pub const ACCENT: Color = 0xFF9DB0FF;
+    pub const SELECT: Color = 0xFF2A3560;
+    /// Live.
+    pub const GREEN: Color = 0xFF56D694;
+    pub const RED: Color = 0xFFFF8F85;
+    /// Prepared, waiting for GO. Also warnings.
+    pub const AMBER: Color = 0xFFFFB84D;
+    pub const AMBER_DIM: Color = 0xFF4A3818;
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -41,21 +48,17 @@ impl Rect {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub enum W { Regular, Semi, Bold }
+pub enum W { Regular, Semi, Bold, Num }
 
 pub mod icons {
     macro_rules! ring { ($s:literal) => { concat!("M12 3C17 3 21 7 21 12C21 17 17 21 12 21C7 21 3 17 3 12C3 7 7 3 12 3Z", $s) }; }
-    pub const DASHBOARD: &str = "M4 4h6v6h-6zM14 4h6v6h-6zM14 14h6v6h-6zM4 14h6v6h-6z";
     pub const GLOBE: &str = ring!("M3 12H21M12 3C8.3 6.5 8.3 17.5 12 21M12 3C15.7 6.5 15.7 17.5 12 21");
-    pub const MONITOR: &str = "M3 4h18v13h-18zM8 21h8M12 17v4";
-    pub const DECK: &str = "M3 4h18v16h-18zM7 9l3 2.5L7 14M12.5 15h4";
-    pub const TOOLS: &str = "M4 4l4.5 1L19 15.5L15.5 19L5 8.5zM20 4l-6 6M10 14l-6 6M17 3.5C20 4 20.5 7 20.5 7";
-    pub const HELP: &str = ring!("M9.3 9.8C9.3 6.6 14.7 6.6 14.7 9.8C14.7 11.8 12 11.8 12 13.8M12 16.7v.6");
-    pub const GEAR: &str = "M12 2.5L20.2 7.2v9.6L12 21.5L3.8 16.8V7.2zM12 9C13.7 9 15 10.3 15 12C15 13.7 13.7 15 12 15C10.3 15 9 13.7 9 12C9 10.3 10.3 9 12 9z";
     pub const CLOCK: &str = ring!("M12 7v5l3.2 2");
     pub const TRASH: &str = "M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v5M14 11v5";
     pub const COPY: &str = "M9 9h11v11h-11zM5 15H4V4h11v1";
     pub const BOLT: &str = "M13.6 1.5L3.5 13.8h6.3L8.6 22.5L20.5 9.3h-7.2z";
+    pub const AIM: &str = ring!("M12 1v6M12 17v6M1 12h6M17 12h6");
+    pub const PLAY: &str = "M7 4L20 12L7 20z";
     pub const PLUS: &str = "M12 5v14M5 12h14";
 
     /// Platform marks identify where the stream goes.
@@ -106,6 +109,7 @@ impl Kept {
         let k = (px.to_bits(), w, mono);
         if let Some(f) = self.fonts.get(&k) { return (f.0 as _, f.1 as _, f.2); }
         let names: &[&'static str] = if mono { &["JetBrains Mono", "Cascadia Mono", "Consolas"] }
+            else if w == W::Num { &["Bahnschrift SemiBold", "Bahnschrift", "Segoe UI Variable Display"] }
             else if w == W::Semi { &["Inter SemiBold", "Segoe UI Variable Text Semibold", "Segoe UI Semibold"] }
             else if px > 24.0 { &["Inter", "Segoe UI Variable Display"] } else { &["Inter", "Segoe UI Variable Text"] };
         let style = if w == W::Bold { FontStyleBold } else { FontStyleRegular };
@@ -223,7 +227,7 @@ fn round_pen(c: Color, w: f32) -> Pen {
     p
 }
 
-/// Pixels to draw into, for the Stream Deck pictures, or to draw from, for the backdrop. ARGB, 4 bytes each.
+/// Pixels to draw into, for the Stream Deck pictures. ARGB, 4 bytes each.
 pub struct Picture { img: *mut GpBitmap, pub w: usize, pub h: usize, pub px: Vec<u32> }
 impl Drop for Picture { fn drop(&mut self) { unsafe { GdipDisposeImage(self.img as _); } } }
 impl Picture {
@@ -260,40 +264,15 @@ impl Painter {
     pub fn clip(&self, r: Rect) { unsafe { GdipSetClipRect(self.0, r.x, r.y, r.w, r.h, CombineModeIntersect); } }
     pub fn clip_path(&self, p: &Path) { unsafe { GdipSetClipPath(self.0, p.0, CombineModeIntersect); } }
     pub fn clear(&self, c: Color) { unsafe { GdipGraphicsClear(self.0, c); } }
-    pub fn picture(&self, b: &Picture, r: Rect) {
-        unsafe {
-            GdipSetInterpolationMode(self.0, InterpolationModeNearestNeighbor);
-            GdipDrawImageRect(self.0, b.img as _, r.x, r.y, r.w, r.h);
-            GdipSetInterpolationMode(self.0, InterpolationModeDefault);
-        }
-    }
-
     pub fn fill(&self, r: Rect, c: Color) { unsafe { GdipFillRectangle(self.0, solid(c).0, r.x, r.y, r.w, r.h); } }
     pub fn fill_path(&self, p: &Path, c: Color) { unsafe { GdipFillPath(self.0, solid(c).0, p.0); } }
     pub fn fill_down(&self, r: Rect, c1: Color, c2: Color) { unsafe { GdipFillRectangle(self.0, Brush(vertical(rx(r), c1, c2, 90.0) as _).0, r.x, r.y, r.w, r.h); } }
-
-    /// The thin line above the settings entry, fading out at both ends.
-    pub fn faded_line(&self, r: Rect, grad: Rect, c: &[Color; 3]) {
-        unsafe {
-            let l = vertical(grad, 0x00FF_FFFF, c[1], 0.0);
-            GdipSetLinePresetBlend(l, c.as_ptr(), [0.0f32, 0.5, 1.0].as_ptr(), 3);
-            GdipFillRectangle(self.0, Brush(l as _).0, r.x, r.y, r.w, r.h);
-        }
-    }
 
     pub fn round_box(&self, r: Rect, rad: f32, fill: Color, line: Color) {
         let p = Path::round(r, rad);
         unsafe {
             GdipFillPath(self.0, solid(fill).0, p.0);
             if line >> 24 > 0 { GdipDrawPath(self.0, pen(line, 1.0).0, p.0); }
-        }
-    }
-
-    pub fn gradient(&self, r: Rect, rad: f32, a: Color, b: Color, line: Color) {
-        let p = Path::round(r, rad);
-        unsafe {
-            GdipFillPath(self.0, Brush(vertical(rx(r), a, b, 90.0) as _).0, p.0);
-            GdipDrawPath(self.0, pen(line, 1.0).0, p.0);
         }
     }
 
@@ -346,6 +325,7 @@ impl Painter {
         let mut h = 0.0;
         unsafe {
             GdipGetFontHeightGivenDPI(f, 96.0, &mut h);
+            let cy = if w == W::Num { cy + px * 0.17 } else { cy }; // its digits sit high in the line
             let left = match align { -1 => x, 0 => x - width / 2.0, _ => x - width };
             let at = if max > 0.0 && width > max { r(left, cy - h / 2.0, max, h + 2.0) } else { r(left, cy - h / 2.0, 0.0, 0.0) };
             GdipDrawString(self.0, t.as_ptr(), t.len() as i32 - 1, f, &at.raw(), fmt, solid(c).0);
@@ -357,14 +337,6 @@ impl Painter {
     pub fn right(&self, s: &str, x: f32, cy: f32, px: f32, w: W, c: Color) -> f32 { self.draw(s, x, cy, px, w, c, 1, false, 0.0) }
     #[allow(clippy::too_many_arguments)]
     pub fn cut(&self, s: &str, x: f32, cy: f32, px: f32, w: W, c: Color, max: f32) -> f32 { self.draw(s, x, cy, px, w, c, -1, false, max) }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn spaced(&self, s: &str, cx: f32, cy: f32, px: f32, w: W, c: Color, gap: f32) {
-        let l: Vec<String> = s.chars().map(String::from).collect();
-        let total = l.iter().fold(-gap, |t, s| t + (self.measure(s, px, w) + gap));
-        let mut x = cx - total / 2.0;
-        for s in &l { x += self.text(s, x, cy, px, w, c) + gap; }
-    }
 
     /// Wraps text into max width and returns the y below it.
     pub fn para(&self, s: &str, x: f32, mut y: f32, max: f32, px: f32, c: Color) -> f32 {
@@ -401,52 +373,22 @@ impl Painter {
         self.restore(st);
     }
 
-    /// The large delay number. purple and alpha run from 0 to 1. Returns where the unit belongs.
-    pub fn big_number(&self, s: &str, cx: f32, cy: f32, purple: f32, alpha: f32) -> (f32, f32) {
-        let (_, fam, style) = KEPT.with(|k| k.borrow_mut().font(124.0, W::Bold, false));
+    /// The large delay number, starting at x. Returns where it ends.
+    pub fn big_number(&self, s: &str, x: f32, cy: f32, px: f32, c: Color) -> f32 {
+        let (_, fam, style) = KEPT.with(|k| k.borrow_mut().font(px, W::Num, false));
         let (p, t) = (Path::new(), wide(s));
         unsafe {
-            let (mut fmt, mut b, mut m) = (null_mut(), r(0.0, 0.0, 0.0, 0.0).raw(), null_mut());
-            GdipStringFormatGetGenericTypographic(&mut fmt);
-            GdipAddPathString(p.0, t.as_ptr(), t.len() as i32 - 1, fam, style, 124.0, &r(0.0, 0.0, 0.0, 0.0).raw(), fmt);
+            let (mut b, mut m) = (r(0.0, 0.0, 0.0, 0.0).raw(), null_mut());
+            GdipAddPathString(p.0, t.as_ptr(), t.len() as i32 - 1, fam, style, px, &r(0.0, 0.0, 0.0, 0.0).raw(), KEPT.with(|k| k.borrow_mut().format()));
             GdipGetPathWorldBounds(p.0, &mut b, null(), null());
-            GdipCreateMatrix2(1.0, 0.0, 0.0, 1.0, cx - b.X - b.Width / 2.0, cy - b.Y - b.Height / 2.0, &mut m);
+            GdipCreateMatrix2(1.0, 0.0, 0.0, 1.0, x - b.X, cy - b.Y - b.Height / 2.0, &mut m);
             GdipTransformPath(p.0, m);
             GdipDeleteMatrix(m);
-            GdipGetPathWorldBounds(p.0, &mut b, null(), null());
-            let (top, bot) = (mix(WHITE, rgb(226, 218, 255), purple), mix(rgb(196, 194, 204), rgb(126, 98, 214), purple));
-            GdipFillPath(self.0, Brush(vertical(rx(r(b.X, b.Y, b.Width, b.Height)), fade(top, alpha), fade(bot, alpha), 90.0) as _).0, p.0);
-            (b.X + b.Width + 8.0, cy + b.Height / 2.0 - 15.0)
+            self.fill_path(&p, c);
+            x + b.Width
         }
     }
 }
 
 /// One unit taller on both sides, so a gradient never starts over at the edge.
 fn rx(a: Rect) -> Rect { r(a.x, a.y - 1.0, a.w, a.h + 2.0) }
-
-/// The dithered backdrop: warped sine ridges thresholded with a Bayer matrix. 2 design px per pixel.
-pub fn backdrop(w: usize, h: usize) -> Picture {
-    const BAYER: [u8; 64] = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22,
-        3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21];
-    let mut px = vec![0u32; w * h];
-    for cy in (0..h).step_by(2) {
-        for cx in (0..w).step_by(2) {
-            let (u, v, r) = (cx as f64 / w as f64, cy as f64 / h as f64, h as f64 / w as f64);
-            let a = u * 5.0 + 1.4 * (v * r * 5.2 + 1.1).sin() + 0.7 * (u * 7.3 + v * 4.1).sin();
-            let b = v * r * 6.0 + 1.3 * (u * 4.4 + 0.6).sin() + 0.6 * (v * 9.0 - u * 3.7).sin();
-            let mut n = (0.5 + 0.5 * (a * 1.25 + (b * 1.1).sin() * 1.8).sin()).powf(3.2);
-            let (dx, dy) = ((u - 0.5) / 0.52, (v - 0.5) / 0.62);
-            n *= (0.06 + (dx * dx + dy * dy).powf(1.3) * 0.95).min(1.0);
-            if n * 64.0 <= BAYER[(cy / 2 & 7) * 8 + (cx / 2 & 7)] as f64 + 1.5 { continue; }
-            let c = alpha_of(theme::PURPLE, 45 + (70.0 * n.min(1.0)) as u32);
-            px[cy * w + cx] = c;
-            if n > 0.5 {
-                let (r, d) = (cx + 1 < w, cy + 1 < h);
-                if r { px[cy * w + cx + 1] = c; }
-                if d { px[(cy + 1) * w + cx] = c; }
-                if r && d { px[(cy + 1) * w + cx + 1] = c; }
-            }
-        }
-    }
-    Picture::new(w, h, px)
-}

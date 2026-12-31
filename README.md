@@ -5,6 +5,7 @@ Add, change or remove stream delay while you are live, without restarting OBS. V
 ![VantixDelay dashboard](docs/dashboard.png)
 
 - **Instant:** a delay is on, or off, at the next keyframe. The stream never disconnects.
+- **ARM and GO:** prepare a delay without viewers noticing, then apply it with one press. The buffer fills in the background, so GO never waits once it says *Ready*.
 - **Several platforms at once:** Twitch, YouTube, Kick, TikTok or any RTMP/RTMPS server. Keep some always live if you like.
 - **OBS overlay:** one small pill that shows `LIVE` or your delay, and widens for a moment when it changes. 6 styles and 12 colours, updated in OBS right away.
 - **Twitch VOD track:** passes on the second sound track from OBS 30.2 or later, so music can stay in the live stream and out of the VOD. See **Setup** in the app.
@@ -73,6 +74,8 @@ When a delay turns on, viewers see the last seconds again. When it turns off, th
 vdelay start                 open the app (or: vdelay run, without a window)
 vdelay set 30                30 seconds of delay
 vdelay lag 5                 viewers are 5 seconds behind anyway; delays then mean the total they see
+vdelay arm 30                prepare 30 seconds without applying it
+vdelay go                    apply the prepared delay (vdelay disarm forgets it)
 vdelay toggle                switch between live and the last delay
 vdelay live                  back to live
 vdelay status --json         state for scripts
@@ -84,7 +87,7 @@ vdelay --help                everything else
 
 ## Stream Deck
 
-Open **Stream Deck** in VantixDelay and press **Download plugin**. Open the saved `VantixDelay.streamDeckPlugin` file and Stream Deck installs four buttons: *Delay on/off* (shows your current delay), *Set delay*, *Add seconds* and *Back to live*. It needs Stream Deck 6.4 or newer.
+Open **Stream Deck** in VantixDelay and press **Download plugin**. Open the saved `VantixDelay.streamDeckPlugin` file and Stream Deck installs six buttons: *Delay on/off* (shows your current delay), *Set delay*, *Arm delay*, *GO*, *Add seconds* and *Back to live*. It needs Stream Deck 6.4 or newer.
 
 Without the plugin, use `VantixDelay.exe toggle` in a *System > Open* action: the same commands as above, with no console window.
 

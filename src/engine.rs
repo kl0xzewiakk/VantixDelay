@@ -68,6 +68,8 @@ pub struct Inner {
     pub bytes_out: i64,
     bytes_in: i64,
     target: i32,
+    /// A delay (0 = back to live) that waits for GO. Viewers notice nothing, but the buffer for it already fills.
+    armed: Option<i32>,
     /// Sample shown on the overlay while no stream runs: live, adding, delayed or nothing.
     preview: String,
     listen_error: String,
@@ -78,8 +80,8 @@ pub struct Inner {
 
 impl Inner {
     fn close(&mut self) { self.cur = None; self.idle_since = now(); }
-    /// True when nothing is streaming, nothing is still playing out and no delay is set for the next stream.
-    fn idle_for(&self, ms: i64) -> bool { self.cur.is_none() && self.target == 0 && now() - self.idle_since >= ms }
+    /// True when nothing is streaming, nothing is still playing out and no delay is set or prepared for the next stream.
+    fn idle_for(&self, ms: i64) -> bool { self.cur.is_none() && self.target == 0 && self.armed.is_none() && now() - self.idle_since >= ms }
 }
 
 type Listener = Box<dyn Fn() + Send + Sync>;
@@ -106,6 +108,9 @@ pub struct Snapshot {
     pub target: i32,
     pub current: i32,
     pub remaining: i32,
+    pub armed: Option<i32>,
+    /// Seconds until the prepared delay can start without waiting.
+    pub armed_in: i32,
     pub buffered: i32,
     pub uptime: i64,
     pub bytes_in: i64,
@@ -122,7 +127,8 @@ impl Snapshot {
         Obj::new().with("app", "VantixDelay").with("version", crate::VERSION)
             .with("state", self.state).with("mode", &c.mode[..]).with("error", &self.error[..]).with("streaming", self.streaming).with("vodTrack", self.vod_track).with("keyframeGap", self.keyframe_gap)
             .with("bitrate", self.bitrate).with("bitrateLimit", self.bitrate_limit)
-            .with("target", self.target).with("current", self.current).with("remaining", self.remaining).with("lastDelay", c.last_delay).with("streamLag", c.stream_lag)
+            .with("target", self.target).with("current", self.current).with("remaining", self.remaining)
+            .with("armed", self.armed.is_some()).with("armedDelay", self.armed.unwrap_or(0)).with("armedIn", self.armed_in).with("lastDelay", c.last_delay).with("streamLag", c.stream_lag)
             .with("bufferSeconds", c.buffer_seconds).with("buffered", self.buffered)
             .with("uptime", self.uptime).with("bytesIn", self.bytes_in).with("bytesOut", self.bytes_out).with("destinations", dests)
             .with("overlay", Obj::new().with("theme", &c.theme[..]).with("position", &c.position[..]).with("showLive", c.show_live).with("popup", c.popup)
@@ -139,7 +145,7 @@ impl Drop for Ending { fn drop(&mut self) { if let Some(id) = self.1 { self.0.en
 impl Engine {
     pub fn new(cfg: Config) -> Arc<Self> {
         Arc::new(Engine {
-            gate: Mutex::new(Inner { cfg, cur: None, bytes_out: 0, bytes_in: 0, target: 0, preview: String::new(), listen_error: String::new(), ids: 0, updating: false, idle_since: -3600000 }),
+            gate: Mutex::new(Inner { cfg, cur: None, bytes_out: 0, bytes_in: 0, target: 0, armed: None, preview: String::new(), listen_error: String::new(), ids: 0, updating: false, idle_since: -3600000 }),
             changed: Mutex::new(Vec::new()),
         })
     }
@@ -311,6 +317,7 @@ impl Engine {
         if s.buf.next() & 63 == 0 {
             let mut keep = if g.cfg.mode == "instant" { g.cfg.buffer_seconds as i64 * 1000 } else { 0 };
             for o in &s.outputs { keep = keep.max(o.applied).max(o.target); }
+            if let Some(a) = g.armed { keep = keep.max(added_for(&g.cfg, a)); }
             s.buf.trim(now - keep - 10000);
         }
         for o in &mut s.outputs { o.on_media(); }
@@ -333,9 +340,9 @@ impl Engine {
     pub fn set_delay(self: &Arc<Self>, seconds: i32) {
         {
             let mut g = lock(&self.gate);
-            // A total below the normal lag is impossible, so the smallest delay is one second more.
-            let s = if seconds <= 0 { 0 } else { seconds.clamp(g.cfg.stream_lag + 1, MAX_DELAY) };
+            let s = possible(&g.cfg, seconds);
             g.target = s;
+            g.armed = None;
             let save = s > 0 && g.cfg.last_delay != s;
             if save { g.cfg.last_delay = s; }
             self.sync(&mut g);
@@ -344,7 +351,28 @@ impl Engine {
         self.raise_changed();
     }
 
+    /// Prepares a delay without changing what viewers see. Without a number: the last delay, or live when that is already on.
+    pub fn arm(self: &Arc<Self>, seconds: Option<i32>) {
+        {
+            let mut g = lock(&self.gate);
+            let s = seconds.unwrap_or(if g.target == g.cfg.last_delay { 0 } else { g.cfg.last_delay });
+            g.armed = Some(possible(&g.cfg, s));
+        }
+        self.raise_changed();
+    }
+
+    pub fn disarm(&self) { lock(&self.gate).armed = None; self.raise_changed(); }
+
+    /// Turns the prepared delay on. False when there is none.
+    pub fn go(self: &Arc<Self>) -> bool {
+        let Some(s) = lock(&self.gate).armed else { return false };
+        self.set_delay(s);
+        true
+    }
+
+    /// The main button: GO when a delay is prepared, otherwise on or off.
     pub fn toggle(self: &Arc<Self>) {
+        if self.go() { return; }
         let next = { let g = lock(&self.gate); if g.target > 0 { 0 } else { g.cfg.last_delay } };
         self.set_delay(next);
     }
@@ -379,6 +407,7 @@ impl Engine {
             c.save()?;
             g.cfg = c;
             if g.target > 0 { g.target = g.target.max(g.cfg.stream_lag + 1); }
+            g.armed = g.armed.map(|a| possible(&g.cfg, a));
             self.sync(&mut g);
         }
         self.raise_changed();
@@ -442,7 +471,13 @@ impl Engine {
             Some(_) if pending => if added(&g) > applied { "buffering" } else { "switching" },
             Some(_) => if g.target > 0 { "delayed" } else { "live" },
         };
+        let armed_in = g.armed.filter(|a| *a > 0 && any).map_or(0, |a| {
+            let need = added_for(&g.cfg, a);
+            if need <= applied { return 0; }
+            s.map_or(0, |s| s.buf.find_key(s.buf.first, 0).map_or(need, |k| (s.buf.at(k).at + need - now).max(0)))
+        });
         Snapshot {
+            armed: g.armed, armed_in: ((armed_in + 999) / 1000) as i32,
             state, error: g.listen_error.clone(), preview: g.preview.clone(), streaming: s.is_some_and(|s| !s.ended), vod_track: s.is_some_and(|s| s.vod_audio.is_some()),
             keyframe_gap: s.filter(|s| !s.ended).map_or(0, Session::long_gap),
             bitrate: s.filter(|s| !s.ended).map_or(0, Session::bitrate),
@@ -456,4 +491,7 @@ impl Engine {
 }
 
 /// What VantixDelay itself has to add to reach the chosen total, in milliseconds.
-fn added(g: &Inner) -> i64 { if g.target > 0 { (g.target - g.cfg.stream_lag) as i64 * 1000 } else { 0 } }
+fn added(g: &Inner) -> i64 { added_for(&g.cfg, g.target) }
+fn added_for(c: &Config, total: i32) -> i64 { if total > 0 { (total - c.stream_lag) as i64 * 1000 } else { 0 } }
+/// A total below the normal lag is impossible, so the smallest delay is one second more.
+fn possible(c: &Config, seconds: i32) -> i32 { if seconds <= 0 { 0 } else { seconds.clamp(c.stream_lag + 1, MAX_DELAY) } }

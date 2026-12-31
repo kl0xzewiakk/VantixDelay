@@ -95,6 +95,13 @@ impl Http {
                     _ => return Err(format!("seconds must be a number from 0 to {MAX_DELAY}.")),
                 },
                 "/api/adjust" => e.adjust(d.int("by", 0).clamp(-MAX_DELAY, MAX_DELAY)),
+                "/api/arm" => match d.get("seconds").map(|_| d.int("seconds", -1)) {
+                    None => e.arm(None),
+                    Some(n) if (0..=MAX_DELAY).contains(&n) => e.arm(Some(n)),
+                    _ => return Err(format!("seconds must be a number from 0 to {MAX_DELAY}.")),
+                },
+                "/api/disarm" => e.disarm(),
+                "/api/go" => if !e.go() { return Err("No delay is prepared. Use arm first.".into()) },
                 "/api/toggle" => e.toggle(),
                 "/api/live" => e.set_delay(0),
                 "/api/preview" => e.set_preview(d.str("state", "?"))?,

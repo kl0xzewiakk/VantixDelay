@@ -6,7 +6,10 @@ Delay
   set <seconds>            Set the delay (0-600)
   on                       Turn on the last delay you used
   off | live               Drop the delay and go back to live
-  toggle                   Switch between live and the last delay
+  toggle                   Switch between live and the last delay, or apply a prepared one
+  arm [seconds]            Prepare a delay without applying it (0 prepares going back to live)
+  go                       Apply the prepared delay
+  disarm                   Forget the prepared delay
   add <seconds>            Increase the delay
   sub <seconds>            Decrease the delay
 

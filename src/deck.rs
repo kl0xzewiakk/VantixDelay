@@ -103,13 +103,18 @@ impl Deck {
 
     fn press(&self, kind: &str, seconds: i32, context: &str) {
         let (path, body) = match kind {
-            "toggle" | "live" => (kind, String::new()),
+            "toggle" | "live" | "go" => (kind, String::new()),
+            // A second press on the same key puts the prepared delay away again.
+            "arm" if self.armed() == Some(seconds) => ("disarm", String::new()),
+            "arm" => ("arm", format!("{{\"seconds\":{seconds}}}")),
             "add" => ("adjust", format!("{{\"by\":{seconds}}}")),
             _ => ("delay", format!("{{\"seconds\":{seconds}}}")),
         };
         let ok = Config::load().ok().and_then(|c| cli::send(c.http_port, "POST", &format!("/api/{path}"), &body).ok().flatten()).is_some();
         if !ok { self.tell("showAlert", context, None); }
     }
+
+    fn armed(&self) -> Option<i32> { armed(&lock(&self.board).last) }
 
     /// Listens to the app and keeps the keys up to date. Waits quietly while the app is closed.
     fn follow(&self) {
@@ -130,11 +135,14 @@ impl Deck {
         let target = int("target");
         // Going back takes until the next keyframe: do not say LIVE before it is.
         let shown = if target > 0 { target } else { int("current") };
+        let armed = armed(&b.last);
         for (context, k) in &mut b.keys {
             let title = match &k.action[..] {
                 "set" => format!("{}s", k.seconds),
                 "add" => format!("+{}s", k.seconds),
                 "live" => "LIVE".into(),
+                "arm" => format!("ARM {}s", k.seconds),
+                "go" => match armed { None => "GO".into(), Some(0) => "GO LIVE".into(), Some(n) => format!("GO {n}s") },
                 _ => match &b.last {
                     None => "OFF".into(),
                     Some(l) if l.str("state", "") == "buffering" => format!("in {}s", int("remaining")),
@@ -142,12 +150,14 @@ impl Deck {
                     _ => "LIVE".into(),
                 },
             };
-            let state = match &k.action[..] { "toggle" => (shown > 0) as i32, "set" => (target == k.seconds) as i32, _ => 0 };
+            let state = match &k.action[..] { "toggle" => (shown > 0) as i32, "set" => (target == k.seconds) as i32, "arm" => (armed == Some(k.seconds)) as i32, "go" => armed.is_some() as i32, _ => 0 };
             if title != k.title { self.tell("setTitle", context, Some(Obj::new().with("title", &title[..]))); k.title = title; }
-            if state != k.state && (k.action == "toggle" || k.action == "set") { self.tell("setState", context, Some(Obj::new().with("state", state))); k.state = state; }
+            if state != k.state && k.action != "add" && k.action != "live" { self.tell("setState", context, Some(Obj::new().with("state", state))); k.state = state; }
         }
     }
 }
+
+fn armed(last: &Option<Obj>) -> Option<i32> { last.as_ref().filter(|l| l.bool("armed", false)).map(|l| l.int("armedDelay", 0)) }
 
 // ---- the file ----
 
@@ -160,10 +170,10 @@ pub fn save(path: &Path) -> io::Result<()> {
     put(PROGRAM, &std::fs::read(std::env::current_exe()?)?);
     images(&mut put, "plugin", 256, None, false, false);
     images(&mut put, "category", 28, None, false, false);
-    for (i, (n, icon)) in [("toggle", icons::CLOCK), ("set", icons::CLOCK), ("add", icons::PLUS), ("live", icons::BOLT)].into_iter().enumerate() {
+    for (i, (n, icon)) in [("toggle", icons::CLOCK), ("set", icons::CLOCK), ("arm", icons::AIM), ("go", icons::PLAY), ("add", icons::PLUS), ("live", icons::BOLT)].into_iter().enumerate() {
         images(&mut put, n, 20, Some(icon), false, false);
         images(&mut put, &format!("{n}-key"), 72, Some(icon), true, false);
-        if i < 2 { images(&mut put, &format!("{n}-on"), 72, Some(icon), true, true); }
+        if i < 4 { images(&mut put, &format!("{n}-on"), 72, Some(icon), true, true); }
     }
     std::fs::write(path, z.finish())
 }
@@ -179,7 +189,7 @@ fn images(put: &mut impl FnMut(&str, &[u8]), name: &str, size: usize, icon: Opti
             match icon {
                 None => p.logo(0.0, 0.0, size as f32),
                 Some(i) if key => {
-                    let (c1, c2) = if on { (rgb(139, 92, 246), rgb(82, 60, 200)) } else { (rgb(24, 20, 40), rgb(9, 8, 14)) };
+                    let (c1, c2) = if on { if name.starts_with("arm") || name.starts_with("go") { (rgb(214, 140, 20), rgb(150, 88, 4)) } else { (rgb(94, 118, 250), rgb(58, 80, 204)) } } else { (rgb(34, 40, 50), rgb(15, 18, 23)) };
                     p.fill_down(r(0.0, 0.0, 72.0, 72.0), c1, c2);
                     p.icon(i, 36.0, 27.0, 32.0, if on { WHITE } else { theme::ACCENT }, false);
                 }
@@ -209,6 +219,8 @@ fn manifest() -> Obj {
         .with("Actions", vec![
             act("toggle", "Delay on/off", "Switches between live and your last delay, and shows which one is on", false, vec![state("toggle-key", "Live"), state("toggle-on", "Delayed")]),
             act("set", "Set delay", "Sets the delay to the seconds you choose", true, vec![state("set-key", "Off"), state("set-on", "On")]),
+            act("arm", "Arm delay", "Prepares a delay without applying it. Press again to cancel", true, vec![state("arm-key", "Off"), state("arm-on", "Armed")]),
+            act("go", "GO", "Applies the prepared delay", false, vec![state("go-key", "Nothing prepared"), state("go-on", "Ready")]),
             act("add", "Add seconds", "Makes the delay longer", true, vec![state("add-key", "Add")]),
             act("live", "Back to live", "Turns the delay off", false, vec![state("live-key", "Live")]),
         ])

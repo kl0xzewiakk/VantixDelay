@@ -76,15 +76,17 @@ fn seconds(s: &str) -> R<i32> {
 }
 
 fn summary(d: &Obj) -> String {
+    let armed = if d.bool("armed", false) { format!("   [armed: {}]", match d.int("armedDelay", 0) { 0 => "live".into(), n => format!("{n}s") }) } else { String::new() };
     let (cur, target, rem) = (d.int("current", 0), d.int("target", 0), d.int("remaining", 0));
-    match d.str("state", "") {
+    let now = match d.str("state", "") {
         "offline" if target > 0 => format!("OFFLINE    waiting for OBS, next stream starts with {target}s delay"),
         "offline" => "OFFLINE    waiting for OBS".into(),
         "live" => "LIVE       0s".into(),
         "delayed" => format!("DELAYED    {cur}s"),
         "buffering" => format!("BUFFERING  {target}s in {rem}s (now {cur}s)"),
         _ => format!("SWITCHING  {cur}s to {target}s at the next keyframe"),
-    }
+    };
+    now + &armed
 }
 
 /// Sends a config change to the running app, or edits the config file when it is closed.
@@ -114,6 +116,9 @@ impl Cli {
             "on" => { self.max(1)?; self.post("/api/delay", Some(("seconds", call("GET", "/api/status", "")?.int("lastDelay", 30))))? }
             "off" | "live" => { self.max(1)?; self.post("/api/live", None)? }
             "toggle" => { self.max(1)?; self.post("/api/toggle", None)? }
+            "arm" => self.post("/api/arm", if self.a.len() > 1 { Some(("seconds", self.secs()?)) } else { None })?,
+            "go" => { self.max(1)?; self.post("/api/go", None)? }
+            "disarm" => { self.max(1)?; self.post("/api/disarm", None)? }
             "status" => { self.max(1)?; self.print(call("GET", "/api/status", "")?) }
             "watch" => { self.max(1)?; self.watch()? }
             "mode" => { self.max(2)?; self.change("mode", self.arg(1, "mode (instant or overlay)")?.to_lowercase().into())? }

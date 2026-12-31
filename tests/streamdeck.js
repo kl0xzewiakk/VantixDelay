@@ -53,6 +53,10 @@ const until = async (what, f) => { for (let i = 0; i < 60; i++, await sleep(150)
     await until('delay not shown', () => shown.toggle.title === '6s' && shown.toggle.state === 1 && shown.set.state === 1);
     key('keyDown', 'live'); await until('not live', () => shown.toggle.title === 'LIVE' && shown.toggle.state === 0 && shown.set.state === 0); assert.equal((await status()).current, 0);
     key('keyDown', 'toggle'); await until('toggle', async () => (await status()).target === 6); key('keyDown', 'add'); await until('add', async () => (await status()).target === 11);
+    key('willAppear', 'arm', { seconds: 20 }); key('willAppear', 'go'); await until('arm titles', () => shown.arm?.title === 'ARM 20s' && shown.go?.title === 'GO');
+    key('keyDown', 'arm', { seconds: 20 }); await until('not armed', () => shown.arm.state === 1 && shown.go.title === 'GO 20s' && shown.go.state === 1); assert.equal((await status()).target, 11, 'arming changed the delay');
+    key('keyDown', 'arm', { seconds: 20 }); await until('not cancelled', () => shown.arm.state === 0 && shown.go.title === 'GO');
+    key('keyDown', 'arm', { seconds: 20 }); await until('not armed again', () => shown.go.state === 1); key('keyDown', 'go'); await until('go', async () => { const s = await status(); return s.target === 20 && !s.armed; });
     key('didReceiveSettings', 'set', { seconds: 45 }); await until('new setting not shown', () => shown.set.title === '45s'); assert.equal(P.connects, 1);
   });
   await test('notices the app closing, and quits with Stream Deck', async () => {

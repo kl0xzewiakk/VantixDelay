@@ -24,8 +24,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::Shell::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-pub const SIDE: f32 = 204.0;
-pub const TOP: f32 = 58.0;
+/// Heights of the tabs at the top and the status bar at the bottom.
+pub const TOP: f32 = 56.0;
+pub const BAR: f32 = 34.0;
 const GLIDE: i64 = 480;
 
 const REFRESH: u32 = WM_APP + 1;
@@ -77,7 +78,6 @@ pub struct App {
     pub hotkey_failed: bool,
     in_use: Arc<AtomicBool>,
     queued: Arc<AtomicBool>,
-    pub backdrop: Option<Picture>,
     canvas: Option<Canvas>,
     moving_until: i64,
     frame_on: bool,
@@ -87,6 +87,9 @@ pub struct App {
     glides: HashMap<String, Glide>,
     rolls: HashMap<String, Roll>,
     pub number_before: i32,
+    pub go_before: &'static str,
+    /// Seconds the timeline shows, and between its marks.
+    pub span: (i32, i32),
     pub preview: &'static str,
     pub plugin: &'static str,
 }
@@ -155,7 +158,7 @@ unsafe fn run(cfg: Config, tray: bool, updated: bool) -> i32 {
     TASKBAR.set(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()));
     let h = CreateWindowExW(0, class.as_ptr(), class.as_ptr(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 1060, 804, null_mut(), null_mut(), inst, null());
     if h.is_null() { return 1; }
-    let (on, col) = (1i32, 0x060404i32);
+    let (on, col) = (1i32, 0x120E0Ci32);
     DwmSetWindowAttribute(h, 20, &on as *const i32 as _, 4); // dark title bar
     DwmSetWindowAttribute(h, 35, &col as *const i32 as _, 4); // matching caption colour (Windows 11)
 
@@ -192,8 +195,8 @@ unsafe fn run(cfg: Config, tray: bool, updated: bool) -> i32 {
     let mut app = App {
         hwnd: h, snap: engine.snap(), engine, updater, http_error, hits: Vec::new(), drag: None, drag_id: String::new(), page: "dashboard", hot: String::new(),
         toast: String::new(), toast_until: 0, scale, scroll: 0.0, bottom: 0.0, to_end: false, editor: None, quitting: false, by_user: false, hotkeys_on: false, hotkey_failed: false,
-        in_use, queued, backdrop: None, canvas: None, moving_until: 0, frame_on: false, tick_on: false, tray_on: false, leaving: false,
-        glides: HashMap::new(), rolls: HashMap::new(), number_before: 0, preview: "live", plugin: "",
+        in_use, queued, canvas: None, moving_until: 0, frame_on: false, tick_on: false, tray_on: false, leaving: false,
+        glides: HashMap::new(), rolls: HashMap::new(), number_before: 0, go_before: "on", span: (60, 10), preview: "live", plugin: "",
     };
     app.apply_hotkeys();
     app.updater.start();
@@ -332,7 +335,6 @@ impl App {
             WM_MOUSEWHEEL => { self.end_edit(true); self.scroll_to(self.scroll - (w >> 16 & 0xFFFF) as i16 as f32 / 2.0); }
             WM_SIZE => {
                 self.end_edit(true);
-                self.backdrop = None;
                 if w == SIZE_MINIMIZED as usize { self.canvas = None; }
                 self.update_timer();
                 self.invalidate();
@@ -341,11 +343,10 @@ impl App {
             WM_ACTIVATE => { self.in_use.store(w & 0xFFFF != 0, SeqCst); return None; }
             WM_TIMER if w == TICK => self.tick(),
             WM_TIMER if w == FRAME => self.frame(),
-            WM_HOTKEY => if w == 1 { self.engine.toggle() } else { self.engine.set_delay(0) },
+            WM_HOTKEY => match w { 1 => self.engine.toggle(), 2 => self.engine.set_delay(0), _ => if self.snap.armed.is_some() { self.engine.disarm() } else { self.engine.arm(None) } },
             WM_DPICHANGED => { // moved to a monitor with a different DPI
                 self.scale = (w & 0xFFFF) as f32 / 96.0;
                 SMALLEST.set((0, 0));
-                self.backdrop = None;
                 let r = &*(l as *const RECT);
                 SetWindowPos(self.hwnd, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
                 self.canvas = None;
@@ -420,13 +421,14 @@ impl App {
     }
 
     fn tick(&mut self) {
-        let before = (self.snap.keyframe_gap, self.snap.bitrate_limit);
+        let seen = |s: &Snapshot| (s.keyframe_gap, s.bitrate_limit, s.armed_in, s.buffered.min(if s.cfg.mode == "instant" { s.cfg.buffer_seconds } else { 0 }));
+        let before = seen(&self.snap);
         self.snap = self.engine.snap();
         if !self.toast.is_empty() && now() > self.toast_until { self.toast.clear(); self.invalidate(); }
-        else if self.snap.state == "buffering" || self.page == "settings" || before != (self.snap.keyframe_gap, self.snap.bitrate_limit) { self.invalidate(); }
+        else if self.snap.state == "buffering" || self.page == "settings" || self.page == "dashboard" && before != seen(&self.snap) { self.invalidate(); }
         else {
-            let (x, k) = (((self.size().0 - 390.0) * self.scale) as i32, self.scale);
-            unsafe { InvalidateRect(self.hwnd, &RECT { left: x, top: 0, right: x + (390.0 * k) as i32 + 2, bottom: (TOP * k) as i32 }, 0); }
+            let ((w, h), k) = (self.size(), self.scale);
+            unsafe { InvalidateRect(self.hwnd, &RECT { left: 0, top: ((h - BAR) * k) as i32, right: (w * k).ceil() as i32, bottom: (h * k).ceil() as i32 }, 0); }
         }
         self.update_timer();
     }
@@ -446,6 +448,7 @@ impl App {
     pub fn set(&mut self, k: &str, v: impl Into<Value>) { self.change(&[("op", "set".into()), (k, v.into())]); }
 
     pub fn set_value(&mut self, s: i32) {
+        if self.snap.armed.is_some() { self.engine.arm(Some(s)); return self.refresh(); }
         let s = s.clamp(self.snap.cfg.stream_lag + 1, MAX_DELAY);
         if self.snap.target > 0 { self.engine.set_delay(s); } else { self.engine.set_last_delay(s); }
         self.refresh();
@@ -458,12 +461,14 @@ impl App {
 
     pub fn apply_hotkeys(&mut self) {
         unsafe {
-            if self.hotkeys_on { UnregisterHotKey(self.hwnd, 1); UnregisterHotKey(self.hwnd, 2); }
+            // Ctrl+Alt is AltGr, so no letter that types something with it: Ctrl+Alt+L would block the Polish l with stroke.
+            const KEYS: [u8; 3] = [b'D', b'B', b'R'];
+            if self.hotkeys_on { for i in 1..=3 { UnregisterHotKey(self.hwnd, i); } }
             self.hotkeys_on = self.snap.cfg.hotkeys;
             self.hotkey_failed = false;
             if !self.hotkeys_on { return; }
             let keys = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
-            self.hotkey_failed = (RegisterHotKey(self.hwnd, 1, keys, b'D' as u32) == 0) | (RegisterHotKey(self.hwnd, 2, keys, b'L' as u32) == 0);
+            for (i, k) in KEYS.iter().enumerate() { self.hotkey_failed |= RegisterHotKey(self.hwnd, i as i32 + 1, keys, *k as u32) == 0; }
         }
     }
 
@@ -496,7 +501,7 @@ impl App {
     }
 
     pub fn scroll_to(&mut self, v: f32) {
-        self.scroll = v.min((self.bottom - self.size().1 + 24.0).max(0.0)).max(0.0);
+        self.scroll = v.min((self.bottom - self.size().1 + BAR + 24.0).max(0.0)).max(0.0);
         self.invalidate();
     }
 
@@ -545,10 +550,9 @@ impl App {
     fn frame(&mut self) {
         if now() > self.moving_until || !self.showing() { self.frame_on = false; unsafe { KillTimer(self.hwnd, FRAME); } }
         if !self.showing() { return; }
-        // The number down to the platform cards; the sidebar and the top bar stand still.
-        let (w, h) = self.size();
-        let (y, k) = (((h - 804.0) / 2.0).max(0.0) + 145.0, self.scale);
-        unsafe { InvalidateRect(self.hwnd, &RECT { left: (SIDE * k) as i32 + 1, top: (y * k) as i32, right: (w * k).ceil() as i32, bottom: (h * k).ceil() as i32 }, 0); }
+        // Everything between the two bars.
+        let ((w, h), k) = (self.size(), self.scale);
+        unsafe { InvalidateRect(self.hwnd, &RECT { left: 0, top: (TOP * k) as i32, right: (w * k).ceil() as i32, bottom: ((h - BAR) * k) as i32 }, 0); }
     }
 
     /// Starts the motion, unless animations are turned off in Windows.
@@ -586,6 +590,9 @@ impl App {
         out.push((text.into(), t, (1.0 - t) * way));
         out
     }
+
+    /// Changes a rolling text at once.
+    pub fn retext(&mut self, key: &str, text: &str) { if let Some(l) = self.rolls.get_mut(key) { l.text = text.into(); } }
 
     pub fn save_plugin(&mut self) {
         let test = paths::env("DOWNLOADS").map(std::path::PathBuf::from);

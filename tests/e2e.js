@@ -124,6 +124,15 @@ test(4, 'a bitrate above the limit of Kick is explained', async () => {
   assert.match(e('kick'), /^The limit is 8000 kb\/s, OBS sends \d+\. Lower it in OBS\.$/); assert.match(e('youtube'), /dropped the stream/); assert.equal(e('twitch'), '');
   x.stop(); await sleep(500); const z = await obs({ kbps: 5000, key: 'obs-key' }); await sleep(4600); s = await status(); assert.equal(s.bitrateLimit, 0); assert(s.bitrate > 4500, 'bitrate ' + s.bitrate); z.stop(); await sleep(500); await cli(['dest', 'remove', 'kick']);
 });
+test(4, 'a prepared delay changes nothing until GO, then starts without waiting', async () => {
+  await cli(['mode', 'overlay']); const x = await obs({ key: 'obs-key' }); await sleep(2500); assert.equal((await cli(['go'])).code, 1, 'nothing to start'); assert.equal((await cli(['arm', '601'])).code, 1);
+  await cli(['arm', '14']); let s = await status(); assert.equal(s.armed, true); assert.equal(s.armedDelay, 14); assert.equal(s.target, 0); assert(s.armedIn > 8 && s.armedIn <= 14, 'ready in ' + s.armedIn);
+  await sleep(13500); s = await status(); assert.equal(s.state, 'live'); assert.equal(s.armedIn, 0); near(lag(x, A), 0, 0.15, 'still live');
+  assert.equal((await cli(['go'])).code, 0); await sleep(1800); s = await status(); assert.equal(s.state, 'delayed'); assert.equal(s.armed, false); near(lag(x, A), 14, 0.15, 'after go');
+  await cli(['arm']); s = await status(); assert.equal(s.armedDelay, 0, 'the way back is prepared next'); assert.equal(s.target, 14); await cli(['disarm']); assert.equal((await status()).armed, false);
+  await cli(['arm', '0']); await cli(['toggle']); await sleep(1800); s = await status(); assert.equal(s.state, 'live'); assert.equal(s.armed, false); near(lag(x, A), 0, 0.15, 'back to live');
+  x.stop(); await sleep(500); await cli(['mode', 'instant']);
+});
 test(1, 'damaged settings are replaced by the copy from the last start', async () => {
   const f = path.join(home, 'config.json'), good = fs.readFileSync(f); assert(fs.existsSync(f + '.bak')); fs.writeFileSync(f, Buffer.alloc(300)); const r = await cli(['dest', 'list']); fs.writeFileSync(f, good); assert.equal(r.code, 0, r.err); assert.match(r.out, /youtube/);
   assert.equal((await cli(['config', 'rtmpPort', String(HTTP)])).code, 1, 'one port for both');
